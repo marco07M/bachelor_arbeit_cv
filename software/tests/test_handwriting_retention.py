@@ -265,8 +265,10 @@ def test_mixed_page_and_headerless_continuation_in_ocr_llm_and_docling(monkeypat
         layout2,
         [],
     )
-    assert len(p1_people) == 2 and p1_people[0].first_name.state == "read"
-    assert p1_people[1].first_name.state == "uncertain" and p1_people[1].personnel_number.value == "100009"
+    assert [p.first_name.value for p in p1_people] == ["Anna", "Berta", "Clara", "Dora", "Ben"]
+    assert p1_people[0].first_name.state == "read"
+    assert all(p.first_name.state == "uncertain" for p in p1_people[1:])
+    assert p1_people[-1].personnel_number.value == "100009"
     assert len(p2_people) == 1 and p2_people[0].last_name.value == "Folgeseite"
     assert p2_people[0].last_name.state == "uncertain"
 

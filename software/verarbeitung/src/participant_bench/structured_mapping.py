@@ -9,7 +9,16 @@ from collections import defaultdict
 
 from .column_context import geometry, native_table_geometry, resolve
 from .column_headers import ORGANIZATION_ALIASES, field_roles
-from .name_parts import classify_name_pair, infer_column_tiebreaker, split_combined_name
+from .field_signals import (
+    is_combined_name_value,
+    is_date_token,
+    is_department_code_token,
+    is_personnel_number_token,
+    is_row_number_token,
+    looks_like_org_not_id,
+    score_column_cells,
+)
+from .name_parts import classify_name_pair, classify_name_token, infer_column_tiebreaker, split_combined_name
 from .schema import TEXT_FIELDS, Box, Participant, TextField
 from .structure_assignment import rectangle, union
 from .unlimited_assignment import source_rows
@@ -27,33 +36,223 @@ def _is_combined_name_cell(text: str) -> bool:
     return False
 
 
-def _two_column_headerless_fallback(rows):
-    """Recover two separate unnamed name columns when >= 2 rows show unambiguous given/surname pairs."""
+def _infer_non_name_columns(cols):
+    """Identify unambiguous Nr., Date, ID, and Department columns from cell signals without an LLM."""
+    scores = {
+        col: score_column_cells([c["text"] for _, c in col_cells])
+        for col, col_cells in cols.items()
+    }
+    excluded = set()
+    for col, sc in scores.items():
+        if sc["non_empty"] >= 2 and (sc["row_ref_ratio"] >= 0.7 or sc["date_ratio"] >= 0.7):
+            excluded.add(col)
+    id_candidates = [
+        col for col, sc in scores.items()
+        if col not in excluded
+        and sc["personnel_number"] >= 2
+        and sc["personnel_number_ratio"] >= 0.6
+        and sc["department"] == 0
+        and sc["date_ratio"] < 0.3
+        and sc["row_ref_ratio"] < 0.5
+    ]
+    id_column = id_candidates[0] if len(id_candidates) == 1 else None
+    dept_candidates = [
+        col for col, sc in scores.items()
+        if col not in excluded
+        and col != id_column
+        and sc["department"] >= 2
+        and sc["department_ratio"] >= 0.6
+        and sc["combined_name"] == 0
+        and sc["personnel_number"] == 0
+    ]
+    dept_column = dept_candidates[0] if len(dept_candidates) == 1 else None
+    return scores, excluded, id_column, dept_column
+
+
+def _build_inferred_person(row, *, first, last, first_cell, last_cell, name_rule,
+                           id_cell, dept_cell, support_rows, dept_column):
+    fields = {key: TextField() for key in TEXT_FIELDS}
+    evidence = {}
+    for key, value, cell, cell_rule, state in (
+        ("first_name", first, first_cell, name_rule, "uncertain"),
+        ("last_name", last, last_cell, name_rule, "uncertain"),
+        (
+            "personnel_number",
+            id_cell["text"].strip() if id_cell and is_personnel_number_token(id_cell["text"]) else None,
+            id_cell,
+            "unverified_repeated_identity_cells",
+            "uncertain",
+        ),
+        (
+            "department",
+            dept_cell["text"].strip()
+            if dept_cell and dept_cell["text"].strip()
+            and not is_date_token(dept_cell["text"])
+            and not is_personnel_number_token(dept_cell["text"])
+            and classify_name_token(dept_cell["text"].strip().rstrip(",")) not in ("given", "family")
+            else None,
+            dept_cell,
+            "unverified_repeated_identity_cells",
+            "uncertain",
+        ),
+    ):
+        if value and cell:
+            fields[key] = TextField(
+                value=value,
+                state=state,
+                bbox=Box.model_validate(cell["bbox"]) if cell.get("bbox") else None,
+            )
+            evidence[key] = dict(
+                text=value,
+                native_ref=cell.get("native_ref"),
+                column_start=cell["column_start"],
+                assignment_rule=cell_rule,
+            )
+    org_note = (
+        "Organization inferred from dedicated code column as uncertain; manual review required"
+        if dept_column is not None
+        else "Organization and signature columns not inferred"
+    )
+    person = Participant(
+        **fields,
+        review_notes=[
+            "Unverified native-cell fallback: repeated name/number columns, printed headings missing; manual review required",
+            org_note,
+        ],
+    )
+    proof = dict(
+        source_row=row["id"],
+        source_row_index=row["row_index"],
+        grid_source="native",
+        fields=evidence,
+        source_cells=row["cells"],
+        raw_cells=[c["text"] for c in row["cells"]],
+        fallback=True,
+        assignment_rule="unverified_repeated_identity_cells",
+        support_rows=sorted(support_rows),
+    )
+    return person, proof
+
+
+def infer_headerless_columns_by_evidence(rows):
+    """Infer flexible, layout-independent columns in headerless native tables without an LLM.
+
+    Uses per-column cell-type scores so arbitrary column orders (including leading Nr.,
+    reordered or non-adjacent name columns, and single dedicated Org-code columns) resolve
+    without positional index assumptions. Explicit exclusions keep Nr. and Date columns out
+    of ID/name/org roles; ambiguous competing columns stay unassigned.
+    """
+    cols = defaultdict(list)
+    for row in rows:
+        for cell in row["cells"]:
+            if cell["colspan"] == cell["rowspan"] == 1:
+                cols[cell["column_start"]].append((row["row_index"], cell))
+    scores, excluded, id_column, dept_column = _infer_non_name_columns(cols)
+    blocked_for_names = excluded | ({id_column} if id_column is not None else set()) | (
+        {dept_column} if dept_column is not None else set()
+    )
+    name_only_support = defaultdict(set)
+    combined_support = defaultdict(set)
+    for row in rows:
+        cells = [
+            c for c in row["cells"]
+            if c["colspan"] == c["rowspan"] == 1 and c["column_start"] not in blocked_for_names
+        ]
+        names = [c for c in cells if _is_combined_name_cell(c["text"])]
+        ids = [c for c in row["cells"] if c["colspan"] == c["rowspan"] == 1 and c["column_start"] == id_column and is_personnel_number_token(c["text"])] if id_column is not None else []
+        for name in names:
+            name_only_support[name["column_start"]].add(row["row_index"])
+            if ids:
+                combined_support[name["column_start"]].add(row["row_index"])
+
+    combined_cols = [
+        col for col, indices in name_only_support.items()
+        if len(indices) >= 2 and scores.get(col, {}).get("combined_name_ratio", 0.0) >= 0.4
+    ]
+    if len(combined_cols) == 1:
+        name_column = combined_cols[0]
+        support_indices = combined_support[name_column] if len(combined_support[name_column]) >= 2 else name_only_support[name_column]
+        start = min(support_indices)
+        col_values = [
+            c["text"]
+            for r in rows
+            if r["row_index"] >= start
+            for c in r["cells"]
+            if c["colspan"] == c["rowspan"] == 1 and c["column_start"] == name_column
+        ]
+        tiebreaker = infer_column_tiebreaker(col_values)
+        people, proofs = [], []
+        for row in rows:
+            if row["row_index"] < start:
+                continue
+            cells = {c["column_start"]: c for c in row["cells"] if c["colspan"] == c["rowspan"] == 1}
+            name_cell = cells.get(name_column)
+            if not name_cell or not name_cell["text"] or any(c.isdigit() for c in name_cell["text"]):
+                continue
+            if is_date_token(name_cell["text"]) or is_department_code_token(name_cell["text"]) or is_row_number_token(name_cell["text"]):
+                continue
+            split = split_combined_name(name_cell["text"], default_order=tiebreaker)
+            id_cell = cells.get(id_column) if id_column is not None else None
+            dept_cell = cells.get(dept_column) if dept_column is not None else None
+            if not split and not (id_cell and is_personnel_number_token(id_cell["text"])):
+                continue
+            first, last, name_rule = split if split else (None, None, "unverified_repeated_identity_cells")
+            person, proof = _build_inferred_person(
+                row,
+                first=first,
+                last=last,
+                first_cell=name_cell,
+                last_cell=name_cell,
+                name_rule=name_rule,
+                id_cell=id_cell,
+                dept_cell=dept_cell,
+                support_rows=support_indices,
+                dept_column=dept_column,
+            )
+            people.append(person)
+            proofs.append(proof)
+        return people, proofs
+
+    if combined_cols:
+        return [], []
+
+    candidate_name_cols = sorted(
+        col for col, sc in scores.items()
+        if col not in blocked_for_names
+        and sc["non_empty"] >= 2
+        and sc["department"] == 0
+        and sc["personnel_number"] == 0
+        and sc["date"] == 0
+        and sc["single_name_ratio"] >= 0.6
+    )
     pair_support = defaultdict(set)
-    id_support = defaultdict(set)
     for row in rows:
         cells = {c["column_start"]: c for c in row["cells"] if c["colspan"] == c["rowspan"] == 1}
-        for col, cell in cells.items():
-            if re.fullmatch(r"[0-9]{4,16}", cell["text"]):
-                id_support[col].add(row["row_index"])
-        for col_a in sorted(cells):
-            col_b = col_a + 1
-            if col_b not in cells:
+        for idx, col_a in enumerate(candidate_name_cols):
+            cell_a = cells.get(col_a)
+            if not cell_a:
                 continue
-            text_a, text_b = cells[col_a]["text"].strip(), cells[col_b]["text"].strip()
-            if not text_a or not text_b or any(c.isdigit() for c in text_a + text_b):
-                continue
-            clean_a, clean_b = text_a.rstrip(",").strip(), text_b.rstrip(",").strip()
-            if (text_a.endswith(",") and all(any(c.isalpha() for c in p) for p in (clean_a, clean_b))) or (
-                classify_name_pair(clean_a, clean_b) is not None
-            ):
-                pair_support[(col_a, col_b)].add(row["row_index"])
+            text_a = cell_a["text"].strip()
+            clean_a = text_a.rstrip(",").strip()
+            for col_b in candidate_name_cols[idx + 1:]:
+                cell_b = cells.get(col_b)
+                if not cell_b:
+                    continue
+                text_b = cell_b["text"].strip()
+                clean_b = text_b.rstrip(",").strip()
+                if not clean_a or not clean_b or any(c.isdigit() for c in clean_a + clean_b):
+                    continue
+                if is_department_code_token(clean_a) or is_department_code_token(clean_b):
+                    continue
+                if (text_a.endswith(",") and all(any(c.isalpha() for c in p) for p in (clean_a, clean_b))) or (
+                    classify_name_pair(clean_a, clean_b) is not None
+                ):
+                    pair_support[(col_a, col_b)].add(row["row_index"])
+
     valid_pairs = [pair for pair, indices in pair_support.items() if len(indices) >= 2]
     if len(valid_pairs) != 1:
         return [], []
     col_a, col_b = valid_pairs[0]
-    id_cols = [col for col, indices in id_support.items() if col not in (col_a, col_b) and len(indices) >= 2]
-    id_column = id_cols[0] if len(id_cols) == 1 else None
     start = min(pair_support[(col_a, col_b)])
     counts = {"given_family": 0, "family_given": 0}
     for row in rows:
@@ -97,101 +296,28 @@ def _two_column_headerless_fallback(rows):
                 first, last = (clean_a, clean_b) if order == "given_family" else (clean_b, clean_a)
                 rule = "column_majority_tiebreaker"
             first_cell, last_cell = (cell_a, cell_b) if order == "given_family" else (cell_b, cell_a)
-        identifier = cells.get(id_column) if id_column is not None else None
-        fields = {key: TextField() for key in TEXT_FIELDS}
-        evidence = {}
-        for key, value, cell, cell_rule in (
-            ("first_name", first, first_cell, rule),
-            ("last_name", last, last_cell, rule),
-            ("personnel_number", identifier["text"] if identifier and re.fullmatch(r"[0-9]{4,16}", identifier["text"]) else None, identifier, "unverified_repeated_identity_cells"),
-        ):
-            if value and cell:
-                fields[key] = TextField(value=value, state="uncertain",
-                    bbox=Box.model_validate(cell["bbox"]) if cell.get("bbox") else None)
-                evidence[key] = dict(text=value, native_ref=cell.get("native_ref"),
-                    column_start=cell["column_start"], assignment_rule=cell_rule)
-        people.append(Participant(**fields, review_notes=[
-            "Unverified native-cell fallback: repeated name/number columns, printed headings missing; manual review required",
-            "Organization and signature columns not inferred"]))
-        proofs.append(dict(source_row=row["id"], source_row_index=row["row_index"],
-            grid_source="native", fields=evidence, source_cells=row["cells"],
-            raw_cells=[c["text"] for c in row["cells"]], fallback=True,
-            assignment_rule="unverified_repeated_identity_cells", support_rows=sorted(pair_support[(col_a, col_b)])))
+        id_cell = cells.get(id_column) if id_column is not None else None
+        dept_cell = cells.get(dept_column) if dept_column is not None else None
+        person, proof = _build_inferred_person(
+            row,
+            first=first,
+            last=last,
+            first_cell=first_cell,
+            last_cell=last_cell,
+            name_rule=rule,
+            id_cell=id_cell,
+            dept_cell=dept_cell,
+            support_rows=pair_support[(col_a, col_b)],
+            dept_column=dept_column,
+        )
+        people.append(person)
+        proofs.append(proof)
     return people, proofs
 
 
 def partial_identity_fallback(rows):
-    """Recover repeated native identity cells without pretending that missing headers were read.
-
-    Require at least two rows with a recognizable combined name (comma-delimited or
-    unambiguous given/surname pair) or two adjacent unnamed name columns.
-    Merged cells and ambiguous competing column pairs are deliberately ineligible.
-    """
-    support = defaultdict(set)
-    name_only_support = defaultdict(set)
-    for row in rows:
-        cells = [c for c in row["cells"] if c["colspan"] == c["rowspan"] == 1]
-        names = [c for c in cells if _is_combined_name_cell(c["text"])]
-        ids = [c for c in cells if re.fullmatch(r"[0-9]{4,16}", c["text"])]
-        for name in names:
-            name_only_support[name["column_start"]].add(row["row_index"])
-            for identifier in ids:
-                support[name["column_start"], identifier["column_start"]].add(row["row_index"])
-    pairs = [pair for pair, indices in support.items() if len(indices) >= 2]
-    if len(pairs) == 1:
-        name_column, id_column = pairs[0]
-        support_indices = support[pairs[0]]
-    elif len(pairs) == 0:
-        name_cols = [col for col, indices in name_only_support.items() if len(indices) >= 2]
-        if len(name_cols) == 1:
-            name_column, id_column = name_cols[0], None
-            support_indices = name_only_support[name_column]
-        else:
-            return _two_column_headerless_fallback(rows)
-    else:
-        return [], []
-    start = min(support_indices)
-    col_values = [
-        c["text"]
-        for r in rows
-        if r["row_index"] >= start
-        for c in r["cells"]
-        if c["colspan"] == c["rowspan"] == 1 and c["column_start"] == name_column
-    ]
-    tiebreaker = infer_column_tiebreaker(col_values)
-    people, proofs = [], []
-    for row in rows:
-        if row["row_index"] < start:
-            continue
-        cells = {c["column_start"]: c for c in row["cells"] if c["colspan"] == c["rowspan"] == 1}
-        name = cells.get(name_column)
-        if not name or not name["text"] or any(c.isdigit() for c in name["text"]):
-            continue
-        split = split_combined_name(name["text"], default_order=tiebreaker)
-        identifier = cells.get(id_column) if id_column is not None else None
-        if not split and not (identifier and re.fullmatch(r"[0-9]{4,16}", identifier["text"])):
-            continue
-        first, last, name_rule = split if split else (None, None, "unverified_repeated_identity_cells")
-        fields = {key: TextField() for key in TEXT_FIELDS}
-        evidence = {}
-        for key, value, cell, cell_rule in (
-            ("first_name", first, name, name_rule),
-            ("last_name", last, name, name_rule),
-            ("personnel_number", identifier["text"] if identifier else None, identifier, "unverified_repeated_identity_cells"),
-        ):
-            if value and cell:
-                fields[key] = TextField(value=value, state="uncertain",
-                    bbox=Box.model_validate(cell["bbox"]) if cell.get("bbox") else None)
-                evidence[key] = dict(text=value, native_ref=cell.get("native_ref"),
-                    column_start=cell["column_start"], assignment_rule=cell_rule)
-        people.append(Participant(**fields, review_notes=[
-            "Unverified native-cell fallback: repeated name/number columns, printed headings missing; manual review required",
-            "Organization and signature columns not inferred"]))
-        proofs.append(dict(source_row=row["id"], source_row_index=row["row_index"],
-            grid_source="native", fields=evidence, source_cells=row["cells"],
-            raw_cells=[c["text"] for c in row["cells"]], fallback=True,
-            assignment_rule="unverified_repeated_identity_cells", support_rows=sorted(support_indices)))
-    return people, proofs
+    """Recover repeated native identity cells without pretending that missing headers were read."""
+    return infer_headerless_columns_by_evidence(rows)
 
 
 def table_rows(table, table_index=0, size=None):
@@ -737,7 +863,31 @@ def extract_structured(recognized, context=None, *, document_id=None, page_numbe
                         evidence["last_name"]["text"] = clean_first
                         evidence["first_name"]["assignment_rule"] = rule
                         evidence["last_name"]["assignment_rule"] = rule
+            if inherited:
+                id_val = fields["personnel_number"].value
+                if id_val and looks_like_org_not_id(id_val):
+                    shifted_box = fields["personnel_number"].bbox
+                    prior_ev = evidence.pop("personnel_number", None)
+                    fields["personnel_number"] = TextField(value=None, state="uncertain")
+                    warnings.append("personnel_number: Organisationskürzel auf Folgeseite erkannt; Wert nicht als Personalnummer übernommen")
+                    if fields["department"].value in (None, ""):
+                        fields["department"] = TextField(value=id_val, state="uncertain", bbox=shifted_box)
+                        if prior_ev:
+                            prior_ev["assignment_rule"] = "inherited_shifted_org_recovered"
+                            prior_ev["observation_state"] = "uncertain"
+                            evidence["department"] = prior_ev
+                        warnings.append("department: verschobenes Organisationskürzel auf Folgeseite übernommen; manuell prüfen")
             observed_unsplit = combined and value and any(c.isalpha() for c in value) and not any(c.isdigit() for c in value)
+            if inherited and fields["department"].value:
+                dept_val = fields["department"].value.strip()
+                if (dept_val.casefold() in {
+                    (fields["first_name"].value or "").strip().casefold(),
+                    (fields["last_name"].value or "").strip().casefold(),
+                } - {""} or classify_name_token(dept_val.rstrip(",")) in ("given", "family")
+                        or is_combined_name_value(dept_val)):
+                    fields["department"] = TextField(value=None, state="uncertain")
+                    evidence.pop("department", None)
+                    warnings.append("department: Namensbestandteil auf Folgeseite erkannt; nicht als Organisation übernommen")
             if not any(fields[f].value for f in ("first_name", "last_name", "personnel_number")) and not observed_unsplit:
                 decision.update(status="unassigned", reason="no_grounded_identity_field", field_warnings=warnings)
                 continue
@@ -777,7 +927,7 @@ def extract_structured(recognized, context=None, *, document_id=None, page_numbe
         # Explicit but ambiguous headings must never be bypassed by content inference.
         if not mapping and not fallback_count and trace["status"] != "incompatible_table_structure" and source == "native" and not any(
                 field_roles(c["text"], aliases) for row in rows for c in row["cells"]):
-            recovered, recovered_proofs = partial_identity_fallback(rows)
+            recovered, recovered_proofs = infer_headerless_columns_by_evidence(rows)
             for person, proof in zip(recovered, recovered_proofs):
                 proof.update(output_index=len(people), table_index=table_index)
                 people.append(person)

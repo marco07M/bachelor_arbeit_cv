@@ -104,6 +104,7 @@ class ModelConfig(ConfigModel):
     warmup: bool = True
     preserve_partial_fields: bool = True
     ocr_row_selection: Literal["pattern", "all"] = "pattern"
+    reread_uncertain_crops: bool = False
 
     @model_validator(mode="after")
     def valid_tiles(self):

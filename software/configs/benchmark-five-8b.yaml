@@ -1,0 +1,7 @@
+extends: benchmark-8b.yaml
+methods:
+- ocr_rules
+- ocr_llm
+- paddle_llm
+- vlm
+- ocr_vlm

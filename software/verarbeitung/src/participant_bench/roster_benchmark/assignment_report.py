@@ -200,7 +200,7 @@ def render_assignments(output: Path, *, source_run: Path | None = None) -> Path:
              '<p>Feldähnlichkeit = 1 − Levenshtein-Distanz / maximale Zeichenlänge nach Normalisierung. '
              'Namen und Kurzzeichen werden Unicode-normalisiert; zusammenhängende Leerzeichen werden vereinheitlicht. '
              f'Groß-/Kleinschreibung beachten: {"ja" if config.matching.case_sensitive else "nein"}. '
-             f'{esc(user_id_rule(config.matching.ignore_leading_user_id_zeros))}</p>'
+             f'{esc(user_id_rule(config.matching.ignore_leading_user_id_zeros, config.matching.strip_numeric_q_prefix))}</p>'
              '<p>Best-Fit: zuerst maximale Paaranzahl, dann maximale Summe bewertbarer Feldähnlichkeiten; '
              'Vorname, Nachname, ID und Kurzzeichen zählen gleich. Konservativ: eindeutige exakte ID hat Vorrang, '
              'sonst gewichtetes Mittel aus Vorname × 1, Nachname × 1 und Kurzzeichen × 0,5 '

@@ -13,7 +13,8 @@ LABELS = {
     "unclear": "Zuordnung unklar",
     "unassessed": "Nicht bewertbar",
 }
-UNCLEAR_ALIGNMENT = {"ambiguous", "identity_conflict", "duplicate_prediction"}
+UNCLEAR_ALIGNMENT = {"ambiguous", "identity_conflict", "duplicate_prediction", "implausible_identity",
+                     "duplicate_reference_conflict"}
 
 
 def true(value):

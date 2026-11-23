@@ -107,7 +107,8 @@ class Match:
 
 def normalize(value, field, config):
     if field == "user_id":
-        return normalized_user_id(value, ignore_leading_zeros=config.ignore_leading_user_id_zeros)
+        return normalized_user_id(value, ignore_leading_zeros=config.ignore_leading_user_id_zeros,
+                                  strip_q_prefix=config.strip_numeric_q_prefix)
     value = unicodedata.normalize("NFC", value or "")
     value = value.strip() if field == "user_id" else " ".join(value.split())
     return value if field == "user_id" or config.case_sensitive else value.lower()

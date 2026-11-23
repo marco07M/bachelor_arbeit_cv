@@ -34,7 +34,7 @@ from .pdf import prepare, run_identity, validate_manifest
 from .person_roles import filter_page_people
 from .progress import Progress
 from .report import cost_scenario, report
-from .rules import extract_rules, inspect_signature_cells
+from .rules import extract_rules_with_context, inspect_signature_cells
 from .schema import (
     GroundTruthPage,
     PageResult,
@@ -332,6 +332,7 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
         page_results, raw_records = [], []
         name_orders = DocumentNameOrders()
         text_layouts = {}
+        rules_layouts = {}
         signature_layouts = {}
         unavailable = ocr_error if method in ("ocr_raw", "ocr_rules", "ocr_llm") else None
         model, resource = None, {"load_failed": False}
@@ -387,6 +388,8 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
                         layout = previous_raw.get("ocr_layout_analysis", {})
                         if layout:
                             text_layouts[page["document_id"]] = layout
+                        if previous_raw.get("rules_column_context"):
+                            rules_layouts[page["document_id"]] = previous_raw["rules_column_context"]
                         if previous_raw.get("signature_column_context"):
                             signature_layouts[page["document_id"]] = previous_raw["signature_column_context"]
                         progress.log(label + "; erfolgreiches Ergebnis aus vorherigem Lauf übernommen")
@@ -467,7 +470,12 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
                                         result.review_notes.append("OCR-Ausgabe am Tokenlimit abgeschnitten; Rohtext erhalten")
                                 elif method == "ocr_rules":
                                     progress.log("Tabellenzeilen, Felder und Unterschriftsfelder mit Regeln auswerten")
-                                    participants, notes, timings = extract_rules(image, data, config)
+                                    participants, notes, timings, rules_ctx = extract_rules_with_context(
+                                        image, data, config, rules_layouts.get(page["document_id"])
+                                    )
+                                    if rules_ctx:
+                                        rules_layouts[page["document_id"]] = rules_ctx
+                                        raw["rules_column_context"] = rules_ctx
                                     result.participants, result.review_notes = participants, notes
                                     result.timings.update(timings)
                                     result.parse_status = "valid"
@@ -603,6 +611,39 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
                     if result.error:
                         errors.append({"method": method, "page_id": page["page_id"], "reason": result.error})
                 if model:
+                    if method in VISION_METHODS and config.models[method].reread_uncertain_crops:
+                        from .crop_reread import reread_page_crops
+                        from .field_signals import flag_document_user_id_duplicates, flag_field_formats
+
+                        for r in page_results:
+                            flag_field_formats(r)
+                        flag_document_user_id_duplicates(page_results)
+                        for r in page_results:
+                            if r.output_kind != "structured" or not r.participants:
+                                continue
+                            raw_path = method_dir / f"raw-{r.page_id}.json"
+                            raw_page = read_json(raw_path) if raw_path.is_file() else {}
+                            if "crop_rereads" in raw_page:
+                                continue
+                            prepared = next(p for p in selected_pages if p["page_id"] == r.page_id)
+                            if not prepared.get("run_image") or not Path(prepared["run_image"]).is_file():
+                                continue
+                            reread_start = time.perf_counter()
+                            with Image.open(prepared["run_image"]) as source:
+                                with source.convert("RGB") as rgb:
+                                    entries = reread_page_crops(r, rgb, raw_page, model)
+                            reread_elapsed = time.perf_counter() - reread_start
+                            if entries:
+                                r.calls += sum(1 for e in entries if e.get("status") != "skipped")
+                                r.timings["crop_reread_seconds"] = reread_elapsed
+                                r.timings["page_wall_seconds"] = r.timings.get("page_wall_seconds", 0) + reread_elapsed
+                                raw_page["status"] = r.status
+                                write_json(raw_path, raw_page)
+                                matching = [i for i, attempt in enumerate(history) if attempt.page_id == r.page_id]
+                                if matching:
+                                    history[matching[-1]] = r
+                        write_jsonl(history_path, [row.model_dump() for row in history])
+                        write_jsonl(checkpoint_path, [row.model_dump() for row in page_results])
                     resource.update(model.resources())
                     if method in STRUCTURE_METHODS:
                         resource["recognition_calls"] = resource.get("calls", 0)
@@ -771,6 +812,26 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
                     history[matches[-1]] = result
             write_jsonl(history_path, [row.model_dump() for row in history])
             write_jsonl(checkpoint_path, [row.model_dump() for row in page_results])
+        elif method in ("docling", "ocr_rules"):
+            from .field_signals import flag_document_user_id_duplicates, flag_field_formats
+
+            raw_by_page = {}
+            for result in page_results:
+                flag_field_formats(result)
+                raw_path = method_dir / f"raw-{result.page_id}.json"
+                if raw_path.is_file():
+                    raw_by_page[result.page_id] = read_json(raw_path)
+            flag_document_user_id_duplicates(page_results, raw_by_page_id=raw_by_page)
+            for result in page_results:
+                raw_path = method_dir / f"raw-{result.page_id}.json"
+                if result.page_id in raw_by_page:
+                    raw_by_page[result.page_id]["status"] = result.status
+                    write_json(raw_path, raw_by_page[result.page_id])
+                matches = [i for i, attempt in enumerate(history) if attempt.page_id == result.page_id]
+                if matches:
+                    history[matches[-1]] = result
+            write_jsonl(history_path, [row.model_dump() for row in history])
+            write_jsonl(checkpoint_path, [row.model_dump() for row in page_results])
         for key in ("load_seconds", "warmup_seconds", "warmup_calls", "load_attempt_wall_seconds",
                     "signature_load_attempt_wall_seconds", "http_model_requests", "oauth_token_requests"):
             resource[key] = resource.get(key, 0) + prior_resource.get(key, 0)
@@ -821,6 +882,7 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
                 in (
                     "structure_seconds",
                     "vlm_assist_seconds",
+                    "crop_reread_seconds",
                     "signature_seconds",
                     "model_extraction_seconds",
                     "assignment_seconds",

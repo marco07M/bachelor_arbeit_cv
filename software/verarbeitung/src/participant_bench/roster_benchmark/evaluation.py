@@ -47,7 +47,8 @@ DEFINITIONS = {
                     "their old formulas are unchanged. They are not the new detected-field metric.",
     "similarity": "1 - Levenshtein distance / max(reference length, prediction length), in [0,1]. "
                   "NFC and documented whitespace/case normalization; no spelling repairs. Leading numeric User ID "
-                  "zeroes are ignored when matching.ignore_leading_user_id_zeros=true; original values remain unchanged.",
+                  "zeroes are ignored when matching.ignore_leading_user_id_zeros=true. When strip_numeric_q_prefix "
+                  "is enabled a single Q before ASCII digits is removed first. Raw exact uses original values.",
     "matching": "All predictions across all pages/PDFs of one training ID compete for reference rows via "
                 "global one-to-one assignment. In best_fit mode first maximize the number of readable paired rows, "
                 "then the sum of assessable field similarities, including non-exact readable IDs. Low similarities and "

@@ -23,6 +23,13 @@ rules:
     - nr
     - nummer
     - lfd
+    full_name:
+    - benutzername
+    - username
+    - fullname
+    - namevorname
+    - nachnamevorname
+    - teilnehmername
     first_name:
     - vorname
     - vornamen
@@ -34,6 +41,10 @@ rules:
     - lastname
     - surname
     personnel_number:
+    - benutzer
+    - benutzerid
+    - userid
+    - user
     - personalnummer
     - personalnr
     - persnr
@@ -47,8 +58,14 @@ rules:
     - kürzel
     - organization
     - organisation
+    date:
+    - datum
+    - date
+    - geburtstag
+    - geburtsdatum
     signature:
     - unterschrift
+    - signatur
     - signature
   columns: {}
   body_top: null

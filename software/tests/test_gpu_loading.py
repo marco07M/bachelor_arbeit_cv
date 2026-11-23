@@ -102,6 +102,25 @@ def test_larger_vlm_profiles_keep_text_settings_and_share_one_pinned_vlm(filenam
 
 
 @pytest.mark.parametrize("filename", [
+    "benchmark-8b.yaml", "benchmark-four-8b.yaml", "benchmark-five-8b.yaml",
+])
+def test_paired_profiles_select_8b_text_and_vision_for_the_same_methods(filename):
+    historical = filename.replace("-8b.yaml", "-vlm8b.yaml")
+    previous = load_config(Path("configs") / historical)
+    config = load_config(Path("configs") / filename)
+    assert config.methods == previous.methods
+    assert config.models["vlm"] == config.models["ocr_vlm"] == previous.models["vlm"]
+    text = config.models["ocr_llm"]
+    assert text == previous.models["ocr_llm"].model_copy(update=dict(
+        repo="Qwen/Qwen3-8B", revision="b968826d9c46dd6066d109eabc6255188de91218",
+        path="models/qwen3-8b", quantization="int8", gpu_memory_gib=11,
+    ))
+    for key in ("quantization", "gpu_memory_gib", "dtype", "device", "attention",
+                "max_input_tokens", "max_new_tokens", "do_sample"):
+        assert getattr(text, key) == getattr(config.models["vlm"], key)
+
+
+@pytest.mark.parametrize("filename", [
     "local.yaml", "imported.yaml", "benchmark-unlimited.yaml", "ocr-sparse.yaml",
     "unlimited-ocr-llm.yaml", "paddle-structure.yaml", "docling.yaml", "structure-models.yaml",
 ])

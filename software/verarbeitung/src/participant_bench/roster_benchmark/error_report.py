@@ -6,11 +6,13 @@ locate unmatched course references on a guessed PDF page.
 
 import json
 import os
+import re
 from collections import Counter
 from pathlib import Path
 
 from ..column_context import mapping_reason
 from ..config import METHODS
+from ..field_signals import field_format_issues
 from ..io import digest, file_hash, read_json, read_jsonl, write_csv, write_json
 from ..ocr_observations import audit
 from ..schema import TEXT_FIELDS, PageResult
@@ -24,7 +26,7 @@ from .matching import FIELDS
 from .metrics import scores
 from .pipeline_trace import field_trace, page_trace
 
-VERSION = "extraction-error-analysis-v9-page-column-outcomes"
+VERSION = "extraction-error-analysis-v10-row-review"
 CATEGORIES = {
     "none": "Kein bewerteter Feldfehler", "unknown": "Ursache unbekannt",
     "name_swap": "Vor-/Nachname-Vertauschung (Swap)",
@@ -88,6 +90,81 @@ def row_proof(raw, index):
         index = indices[0]
     matches = [p for p in proofs if p.get("output_index") == index]
     return matches[0] if len(matches) == 1 else {}
+
+
+def source_row_outcomes(raw, page):
+    """Follow explicit source IDs only. OCR rows may include headings and metadata."""
+    layout, assignment = raw.get("ocr_layout_analysis", {}), raw.get("assignment", {})
+    sent = layout.get("text_rows", [])
+    if assignment:
+        try:
+            sent = json.loads(assignment.get("text_prompt", "{}")).get("current_rows", [])
+        except (TypeError, ValueError):
+            sent = []
+    sources = {r["id"]: r.get("original_source_row", r["id"]) for r in sent}
+    proposals = {}
+    valid_answer = False
+    answers = [assignment] if assignment else raw.get("responses", [])
+    for answer in answers:
+        try:
+            data = json.loads(answer.get("raw_response", "{}"))
+        except (ValueError, TypeError):
+            continue
+        records = data if isinstance(data, list) else data.get("participants") if isinstance(data, dict) else None
+        if not isinstance(records, list) or answer.get("parse_status") in ("invalid", "not_attempted"):
+            continue
+        valid_answer = True
+        for row in records:
+            if isinstance(row, dict) and isinstance(row.get("source_row"), str):
+                proposals[row["source_row"]] = row.get("is_participant", True)
+    proofs = {p.get("source_row"): p for p in (raw.get("structure", {}).get("row_evidence", [])
+              or [p for r in answers for p in r.get("ocr_field_evidence", [])])}
+    retained = {row_proof(raw, i).get("source_row") for i in range(len(page.participants))}
+    losses = {r.get("source_row"): r.get("error") for answer in answers for r in answer.get("rejected_rows", [])}
+    model_rows = assignment.get("participants_before_validation", [])
+    for note in assignment.get("review_notes", []):
+        match = re.match(r"Modellzeile (\d+): (.*)", note)
+        if match and int(match[1]) < len(model_rows):
+            losses[model_rows[int(match[1])].get("source_row")] = match[2]
+    result = []
+    for key, original in sources.items():
+        if key in retained:
+            status = proofs.get(key, {}).get("row_recovery", "Strukturiert ausgegeben")
+        elif key in proofs:
+            status = "Vor Rollenfilter belegt, keine finale Teilnehmerzeile"
+        elif key in losses:
+            status = losses[key]
+        elif proposals.get(key) is False:
+            status = "Modell hat die Zeile als Kontext klassifiziert"
+        elif key in proposals:
+            status = "Modellvorschlag ohne finale Zuordnung"
+        elif valid_answer:
+            status = "Keine Modellzuordnung mit dieser Quell-ID"
+        else:
+            status = "Keine auswertbare Modellantwort"
+        result.append([original, key, status])
+    for key in layout.get("context_rows", []) or assignment.get("context_rows", []):
+        result.append([key, None, "Von der Zeilenauswahl ausgelassen"])
+    return result
+
+
+def hybrid_row_comparison(raw, page):
+    """Pair native OCR and visual outputs only as a review hint, never for scoring."""
+    from ..structure_assignment import prepare_rows
+
+    rows, _, _ = prepare_rows(raw["structure"], "paddle_structure")
+    names = [(i + 1, p.first_name.value, p.last_name.value) for i, p in enumerate(page.participants)]
+    result = []
+    for row in rows:
+        cells = [c["text"] for c in row.get("native_cells", row["cells"])]
+        tokens = set(" ".join(cells).replace(",", " ").casefold().split())
+        matches = [i for i, first, last in names if first and last and first != last
+                   and all(part in tokens for part in (first + " " + last).casefold().split())]
+        result.append([row["id"], " | ".join(cells), matches or None,
+                       "Namensbelege, Zuordnung prüfen" if matches else
+                       "Seitengenerierung fehlgeschlagen" if page.status == "failed" else
+                       "Ohne eindeutigen Namensbeleg, Teilnehmerstatus offen"])
+    return result
 
 
 def page_column_outcomes(page, traces, ledger):
@@ -525,10 +602,53 @@ def render_errors(output: Path, *, source_run: Path | None = None) -> Path:
         cards.append(card+'</article>')
         records.append(dict(row, **assessment, analysis=finding))
     page_sections = []
+    from .config import MatchingConfig
+    from .matching import normalize
+
+    saved_config = read_json(output / "config.json") if (output / "config.json").is_file() else {}
+    match_config = MatchingConfig.model_validate(saved_config.get("matching", {}))
     for key, page in pages.items():
         raw, ledger = raw_pages[key], ledgers[key]
         body = f'<section class="page-analysis box" id="page-{digest(key)[:16]}" data-method="{esc(key[0])}" data-document="{esc(page.document_id)}" data-page="{esc(page.document_id+":"+str(page.page_number))}">'
         body += f'<h2>{esc(key[0])} · {esc(names.get(page.document_id) or page.document_id[:12])} · PDF-Seite {page.page_number}</h2>'
+        outcomes = source_row_outcomes(raw, page)
+        if outcomes:
+            body += '<details><summary>Erkannte und ausgelassene OCR-Zeilen</summary><p>Die Tabelle verfolgt gespeicherte Quell-IDs. Auch Kopf- und Kontextzeilen können enthalten sein.</p>'
+            body += table(['OCR-Zeile', 'ID im Modellinput', 'Belegter Verarbeitungsschritt'], outcomes) + '</details>'
+        elif page.error:
+            body += '<p class="bad">Gespeicherter Seitenfehler: ' + esc(page.error) + '</p>'
+        elif page.method_id in ("vlm", "ocr_vlm"):
+            body += '<p>Bildantwort ohne verlässliche Quellzeilen-IDs. Welche sichtbare Zeile fehlt, erfordert den Abgleich mit dem Seitenbild.</p>'
+        if raw.get("hybrid_ocr") and raw.get("structure"):
+            body += '<details><summary>Native OCR-Zeilen neben der Bildausgabe</summary><p>Übereinstimmende Namen sind ein Hinweis. Die Seitenbilder erlauben die Prüfung von Auslassungen und Mehrfacheinträgen.</p>'
+            body += table(['OCR-Zeile', 'Originale OCR-Zellen', 'Mögliche Ausgabezeilen', 'Beleglage'],
+                          hybrid_row_comparison(raw, page)) + '</details>'
+        observations = {o["text"] for o in ledger["observations"]}
+        review = []
+        excerpts = []
+        for i, person in enumerate(page.participants):
+            issues = field_format_issues(person)
+            proof = row_proof(raw, i)
+            if issues and person.bbox:
+                src = Path(specs[key[0]]["source"])
+                link = crop(src, output, page, person.bbox.model_dump(), (key, i, "row-format-review"))
+                if link:
+                    excerpts.append(f'<a href="{esc(link)}">Originalausschnitt Zeile {i+1}</a>')
+            id_field = person.personnel_number.value
+            for field in dict.fromkeys([*issues, "personnel_number"]):
+                value = getattr(person, field).value
+                if not value:
+                    continue
+                evidence = proof.get("fields", {}).get(field, {}).get("ocr_observations", [])
+                ocr = " / ".join(o["text"] for o in evidence if o.get("text")) or (
+                    "Wortgleich auf dieser Seite, Position unbestätigt" if value in observations else None)
+                review.append([i + 1, field, ocr, value,
+                               normalize(id_field, "user_id", match_config) if field == "personnel_number" else None,
+                               issues.get(field, "Format plausibel")])
+        if review:
+            body += '<details><summary>Feldformate, ID-Normalisierung und manuelle Prüfung</summary>' + table(
+                ['Ausgabezeile', 'Feld', 'OCR-Beleg', 'Finaler Originalwert', 'Vergleichs-ID', 'Prüfgrund'], review)
+            body += ' · '.join(excerpts) + '</details>'
         body += '<p>Erwartete Felder dieser Seite sind nur für zugeordnete Referenzpersonen bekannt. Ungepaarte Kursreferenzen stehen bei „Seite unbekannt“.</p>'
         chain = pipeline_pages[key]
         body += '<details><summary>Original-PDF → Ausrichtung → tatsächliches Laufbild → Spaltenkontext</summary>'
@@ -575,7 +695,7 @@ def render_errors(output: Path, *, source_run: Path | None = None) -> Path:
         requests = [r for r in [*raw.get("responses", []), raw.get("assignment", {})] if r.get("text_prompt")]
         for request in requests:
             body += '<details><summary>Tatsächlich gespeicherter Modellinput und Prompthashes</summary><pre>' + esc(json.dumps(
-                {k:request.get(k) for k in ("prompt_version", "system_prompt_sha256", "text_prompt_sha256", "generation_schema_sha256", "text_prompt")},
+                {k:request.get(k) for k in ("prompt_version", "hybrid_hint_input", "system_prompt_sha256", "text_prompt_sha256", "generation_schema_sha256", "text_prompt")},
                 ensure_ascii=False, indent=2)) + '</pre></details>'
         stages = {k:v for k,v in raw.get("assignment", {}).items() if k.startswith("participants_") or k == "observed_cell_completions"}
         if stages:
@@ -592,6 +712,29 @@ def render_errors(output: Path, *, source_run: Path | None = None) -> Path:
             body += f'<details><summary>Seitenbild</summary><a href="{esc(relative_link(image, output))}"><img loading="lazy" width="700" style="max-width:100%" src="{esc(relative_link(image, output))}" alt="Originales Seitenbild"></a></details>'
         page_sections.append(body+'</section>')
     content = '<h1>Extraktionsfehleranalyse</h1><p><a href="report.html">Ergebnisbericht</a> · <a href="details.html">Berechnung und Zuordnung</a> · <a href="error_analysis/fields.json">Feldanalyse als JSON</a> · <a href="error_analysis/page_pipeline.json">Seitenkette als JSON</a></p>'
+    duplicate_rows = []
+    assigned_refs = {(r["method"], r["document_id"], int(r["page_number"]), int(r["output_index"])): r.get("reference_row")
+                     for r in participants if r.get("output_index") not in ("", None) and r.get("page_number")}
+    for row in participants:
+        peers = row.get("possible_duplicate_entries") or []
+        for peer in json.loads(peers) if isinstance(peers, str) else peers:
+            if (int(row["page_number"]), int(row["output_index"])) >= (peer["page"], peer["output_index"]):
+                continue
+            peer_ref = assigned_refs.get((row["method"], row["document_id"], peer["page"], peer["output_index"]))
+            duplicate_rows.append([row["method"], names.get(row["document_id"], row["document_id"]),
+                                   f'{row["page_number"]} / {int(row["output_index"])+1}',
+                                   f'{peer["page"]} / {peer["output_index"]+1}', peer["basis"], peer.get("location"),
+                                   row.get("reference_row") or "ungepaart", peer_ref or "ungepaart", peer["reference_rows"]])
+    if duplicate_rows:
+        content += (
+            '<h2>Mögliche doppelte Eintragungen · manuelle Prüfung</h2>'
+            '<p>Die Merkmale verbinden zwei Ausgaben. Zu unterscheiden ist zwischen einem plausiblen '
+            'Doppeleintrag derselben Person (z. B. maschinenschriftlich und handschriftlich bei identischer ID '
+            'und übereinstimmenden Angaben) und einer widersprüchlichen ID-Dopplung bei verschiedenen Personen. '
+            'Die Klärung erfolgt am Original; jede Referenzzeile kann nur eine Zuordnung erhalten.</p>'
+        )
+        content += table(['Verfahren', 'PDF', 'Seite / Zeile A', 'Seite / Zeile B', 'Gemeinsame Merkmale', 'Dokumentbeleg',
+                          'Zugeordnete Referenz A', 'Zugeordnete Referenz B', 'Mögliche gemeinsame Referenz'], duplicate_rows)
     content+='<p><strong>Bewertung:</strong> '+esc(grading.get("label","Gespeicherter Standard-Bewertungsmodus"))+'.</p>'
     content += '<div class="box">Diese Seite erklärt gespeicherte Ergebnisse. Referenzen beeinflussen ausschließlich den Vergleich. Fehlende Felder bleiben im Nenner. '
     content += 'OCR-Score ist keine Wahrscheinlichkeit. Ein fehlender Referenztext im OCR-Volltext beweist weder einen Erkennungsfehler noch eine bestimmte Fehlerstufe. '

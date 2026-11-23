@@ -77,6 +77,27 @@ def cell_positions(cells, first: str, last: str):
     return tuple(positions) if positions[0] != positions[1] else None
 
 
+def visual_name_cells(person, raw, output_index):
+    """Use the pre-role-filter output ordinal within successful visual responses."""
+    for response in raw.get("responses", []):
+        if response.get("parse_status") in ("invalid", "not_attempted"):
+            continue
+        try:
+            payload = json.loads(response.get("raw_response", "{}"))
+        except (ValueError, TypeError):
+            continue
+        rows = payload.get("participants", []) if isinstance(payload, dict) else []
+        if not isinstance(rows, list):
+            continue
+        if output_index < len(rows):
+            row = rows[output_index]
+            if isinstance(row, dict) and (not person.row_ref or row.get("row_ref") == person.row_ref):
+                return [c for c in row.get("identity_cells", []) if isinstance(c, str)]
+            return []
+        output_index -= len(rows)
+    return []
+
+
 def name_positions(person: Participant, raw: dict, output_index: int):
     first, last = person.first_name.value, person.last_name.value
     if not first or not last or normalized(first) == normalized(last):
@@ -99,21 +120,9 @@ def name_positions(person: Participant, raw: dict, output_index: int):
         if len(found) == 2 and found[0] != found[1]:
             return tuple(found)
     candidates = []
-    for response in raw.get("responses", []):
-        try:
-            payload = json.loads(response.get("raw_response", "{}"))
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(payload, dict):
-            continue
-        for row in payload.get("participants", []):
-            if not isinstance(row, dict) or "identity_cells" not in row:
-                continue
-            if person.row_ref and row.get("row_ref") != person.row_ref:
-                continue
-            position = cell_positions(row["identity_cells"], first, last)
-            if position:
-                candidates.append(position)
+    position = cell_positions(visual_name_cells(person, raw, output_index), first, last)
+    if position:
+        candidates.append(position)
     for key in ("structure", "unlimited_ocr"):
         for proof in raw.get(key, {}).get("row_evidence", []):
             if proof["output_index"] == output_index:
@@ -125,35 +134,48 @@ def name_positions(person: Participant, raw: dict, output_index: int):
 
 def observed_name_cells(person, raw, source_index):
     cells = []
-    for change in raw.get("assignment", {}).get("name_changes_before_validation", []):
-        if change.get("source_output_index") == source_index and change.get("name_cell_text"):
-            cells.append(dict(text=change["name_cell_text"]))
     for key in ("structure", "unlimited_ocr"):
         for proof in raw.get(key, {}).get("row_evidence", []):
             if proof["output_index"] == source_index:
                 cells.extend(proof.get("source_cells", []))
+                for change in raw.get("assignment", {}).get("name_changes_before_validation", []):
+                    if change.get("source_row") == proof.get("source_row") and change.get("name_cell_text"):
+                        cells.append(dict(text=change["name_cell_text"]))
+    cells.extend(dict(text=c) for c in visual_name_cells(person, raw, source_index))
     for response in raw.get("responses", []):
-        try:
-            payload = json.loads(response.get("raw_response", "{}"))
-        except (ValueError, TypeError):
-            continue
-        if not isinstance(payload, dict):
-            continue
-        for row in payload.get("participants", []):
-            if isinstance(row, dict) and (not person.row_ref or row.get("row_ref") == person.row_ref):
-                cells.extend(dict(text=c) for c in row.get("identity_cells", []) if isinstance(c, str))
-    for row in raw.get("ocr", {}).get("text_rows", []):
-        cells.extend(row.get("cells", []))
+        for proof in response.get("ocr_field_evidence", []):
+            if proof.get("output_index") == source_index:
+                cells.extend(proof.get("source_cells", []))
     return cells
 
 
 def verified_separate_name_columns(raw, output_index):
     """A recorded physical mapping outranks the document's fallback name order."""
+    from .field_signals import is_department_code_token, looks_like_schema_echo_headers
+
     valid = {"detected_on_current_page", "updated_on_current_page", "inherited_from_previous_page"}
 
     def separate(mapping):
         first, last = mapping.get("first_name", []), mapping.get("last_name", [])
         return len(first) == len(last) == 1 and first[0] != last[0]
+
+    offset = 0
+    for response in raw.get("responses", []):
+        audit = response.get("identity_column_assignment", {})
+        count = audit.get("participant_rows", 0)
+        if offset <= output_index < offset + count:
+            if looks_like_schema_echo_headers(audit.get("identity_headers") or ()):
+                return False
+            rows = response.get("participants", [])
+            local_index = output_index - offset
+            if 0 <= local_index < len(rows) and isinstance(rows[local_index], dict):
+                row_data = rows[local_index]
+                fn_val = str(row_data.get("first_name") or "").strip()
+                ln_val = str(row_data.get("last_name") or "").strip()
+                if "," in fn_val and ln_val and is_department_code_token(ln_val):
+                    return False
+            return local_index in audit.get("name_mapping_applied_rows", [])
+        offset += count
 
     traces = [raw.get("ocr_layout_analysis", {}).get("mapping_provenance", {}),
               raw.get("assignment", {}).get("document_column_mapping", {})]
@@ -161,13 +183,6 @@ def verified_separate_name_columns(raw, output_index):
                   if p.get("output_index") == output_index)
     if any(t.get("status") in valid and separate(t.get("column_mapping", {})) for t in traces):
         return True
-    offset = 0
-    for response in raw.get("responses", []):
-        audit = response.get("identity_column_assignment", {})
-        count = audit.get("participant_rows", 0)
-        if offset <= output_index < offset + count:
-            return output_index-offset in audit.get("name_mapping_applied_rows", [])
-        offset += count
     return False
 
 
@@ -218,8 +233,20 @@ class DocumentNameOrders:
             self.sources[document_id] = source
         return selected, document_id in self.conflicts
 
-    def _assignment_tiebreaker(self, response, by_id, bands, fallback_order: str) -> str:
-        counts = {"given_family": 0, "family_given": 0}
+    @staticmethod
+    def _is_comma_evidence_only(decision: NameOrderDecision | None) -> bool:
+        if not decision or not decision.evidence:
+            return False
+        ev = decision.evidence.casefold()
+        return (
+            ("," in ev or "comma" in ev or "komma" in ev)
+            and not any(tok in ev for tok in ("vorname", "nachname", "first name", "last name"))
+        )
+
+    def _assignment_tiebreaker(self, response, by_id, bands, fallback_order: str,
+                               *, decision: NameOrderDecision | None = None) -> tuple[str, dict[str, int]]:
+        lex_counts = {"given_family": 0, "family_given": 0}
+        comma_count = 0
         for person in response.participants:
             row = by_id.get(person.source_row)
             first, last = person.first_name[1], person.last_name[1]
@@ -231,27 +258,31 @@ class DocumentNameOrders:
                 text = " ".join(c["text"] for c in row["native_cells"] if band[0] <= c["bbox"]["x0"] < band[1])
                 cells.append(dict(text=text))
             if matching_comma_cells(cells, first, last):
-                counts["family_given"] += 1
+                comma_count += 1
                 continue
             position = cell_positions([cell["text"] for cell in row["cells"]], first, last)
             if position:
                 left_part, right_part = (first, last) if position[0] < position[1] else (last, first)
                 classified = classify_name_pair(left_part, right_part)
                 if classified is not None:
-                    counts[classified[0]] += 1
-        if counts["given_family"] > counts["family_given"]:
-            return "given_family"
-        if counts["family_given"] > counts["given_family"]:
-            return "family_given"
-        return fallback_order
+                    lex_counts[classified[0]] += 1
+        stats = dict(lex_counts, comma=comma_count,
+                     comma_only_decision=1 if self._is_comma_evidence_only(decision) else 0)
+        if lex_counts["given_family"] > lex_counts["family_given"]:
+            return "given_family", stats
+        if lex_counts["family_given"] > lex_counts["given_family"]:
+            return "family_given", stats
+        return fallback_order, stats
 
-    def _page_tiebreaker(self, page: PageResult, raw: dict, source_indices: dict, fallback_order: str) -> str:
-        counts = {"given_family": 0, "family_given": 0}
+    def _page_tiebreaker(self, page: PageResult, raw: dict, source_indices: dict, fallback_order: str,
+                         *, decision: NameOrderDecision | None = None) -> tuple[str, dict[str, int]]:
+        lex_counts = {"given_family": 0, "family_given": 0}
+        comma_count = 0
         for index, person in enumerate(page.participants):
             source_index = source_indices.get(index, index)
             cells = observed_name_cells(person, raw, source_index)
             if matching_comma_cells(cells, person.first_name.value, person.last_name.value):
-                counts["family_given"] += 1
+                comma_count += 1
                 continue
             position = name_positions(person, raw, source_index)
             if position:
@@ -259,12 +290,14 @@ class DocumentNameOrders:
                 left_part, right_part = (first, last) if position[0] < position[1] else (last, first)
                 classified = classify_name_pair(left_part, right_part)
                 if classified is not None:
-                    counts[classified[0]] += 1
-        if counts["given_family"] > counts["family_given"]:
-            return "given_family"
-        if counts["family_given"] > counts["given_family"]:
-            return "family_given"
-        return fallback_order
+                    lex_counts[classified[0]] += 1
+        stats = dict(lex_counts, comma=comma_count,
+                     comma_only_decision=1 if self._is_comma_evidence_only(decision) else 0)
+        if lex_counts["given_family"] > lex_counts["family_given"]:
+            return "given_family", stats
+        if lex_counts["family_given"] > lex_counts["given_family"]:
+            return "family_given", stats
+        return fallback_order, stats
 
     def prepare_assignment(self, response, rows, document_id, page_number):
         selected, conflict = self.choose(document_id, page_number, [response.name_order] if response.name_order else [])
@@ -274,7 +307,12 @@ class DocumentNameOrders:
 
         bands = header_bands(rows)
         by_id, changes = {row["id"]: row for row in rows}, []
-        tiebreaker_order = self._assignment_tiebreaker(response, by_id, bands, selected.order)
+        tiebreaker_order, tb_stats = self._assignment_tiebreaker(
+            response, by_id, bands, selected.order, decision=selected)
+        comma_contaminated = (
+            tb_stats["given_family"] == tb_stats["family_given"]
+            and (tb_stats["comma"] > 0 or tb_stats["comma_only_decision"] > 0)
+        )
         for index, person in enumerate(response.participants):
             row = by_id.get(person.source_row)
             first, last = person.first_name[1], person.last_name[1]
@@ -303,7 +341,12 @@ class DocumentNameOrders:
                 observed = "given_family" if position[0] < position[1] else "family_given"
                 left_part, right_part = (first, last) if position[0] < position[1] else (last, first)
                 classified = classify_name_pair(left_part, right_part)
-                target_order = classified[0] if classified is not None else tiebreaker_order
+                if classified is not None:
+                    target_order = classified[0]
+                elif comma_contaminated and len(response.participants) > 1:
+                    target_order = observed
+                else:
+                    target_order = tiebreaker_order
                 if observed != target_order:
                     person.first_name, person.last_name = person.last_name, person.first_name
                     changes.append(dict(source_output_index=index, source_row=person.source_row, action="swap_before_cell_validation"))
@@ -318,9 +361,15 @@ class DocumentNameOrders:
         previous_actions = {row["source_output_index"]: row for row in raw.get("document_name_order", {}).get("actions", [])}
         source_indices = {row["output_index"]: row["source_output_index"]
                           for row in raw.get("person_role_filter", {}).get("output_index_mapping", [])}
-        tiebreaker_order = (
-            self._page_tiebreaker(page, raw, source_indices, selected.order)
-            if selected else self.default_order
+        if selected:
+            tiebreaker_order, tb_stats = self._page_tiebreaker(
+                page, raw, source_indices, selected.order, decision=selected)
+        else:
+            tiebreaker_order = self.default_order
+            tb_stats = {"given_family": 0, "family_given": 0, "comma": 0, "comma_only_decision": 0}
+        comma_contaminated = (
+            tb_stats["given_family"] == tb_stats["family_given"]
+            and (tb_stats["comma"] > 0 or tb_stats["comma_only_decision"] > 0)
         )
         actions = []
         for index, person in enumerate(page.participants):
@@ -384,6 +433,9 @@ class DocumentNameOrders:
                 if classified is not None and not single_row_visual_default:
                     target_order = classified[0]
                     assignment_rule = classified[3]
+                elif len(page.participants) > 1 and comma_contaminated:
+                    target_order = observed
+                    assignment_rule = "preserve_commaless_order_against_comma_default"
                 else:
                     target_order = tiebreaker_order if len(page.participants) > 1 else selected.order
                     assignment_rule = (
@@ -433,14 +485,31 @@ class DocumentNameOrders:
 
     def finalize(self, pages, method_dir):
         """Revisit earlier pages when a later heading established the convention; no new inference."""
+        from .field_signals import flag_document_user_id_duplicates, flag_field_formats
+
+        loaded = []
+        raw_by_page_id = {}
         for page in pages:
             path = method_dir / f"raw-{page.page_id}.json"
-            if not path.is_file() or page.document_id not in self.decisions:
+            if not path.is_file():
                 continue
             started = time.perf_counter()
             raw = read_json(path)
             assignment_decision = raw.get("assignment", {}).get("name_order")
-            self.apply(page, raw, NameOrderDecision.model_validate(assignment_decision) if assignment_decision else None)
+            if page.document_id in self.decisions:
+                self.apply(page, raw, NameOrderDecision.model_validate(assignment_decision) if assignment_decision else None)
+            if page.method_id in ("ocr_llm", "paddle_llm", "vlm", "ocr_vlm"):
+                flag_field_formats(page)
+            loaded.append((page, path, raw, started))
+            raw_by_page_id[page.page_id] = raw
+
+        if loaded and any(page.method_id in ("ocr_llm", "paddle_llm", "vlm", "ocr_vlm") for page, _, _, _ in loaded):
+            flag_document_user_id_duplicates(
+                [page for page, _, _, _ in loaded if page.method_id in ("ocr_llm", "paddle_llm", "vlm", "ocr_vlm")],
+                raw_by_page_id=raw_by_page_id,
+            )
+
+        for page, path, raw, started in loaded:
             elapsed = time.perf_counter() - started
             page.timings["name_order_reconciliation_seconds"] = elapsed
             page.timings["page_wall_seconds"] = page.timings.get("page_wall_seconds", 0) + elapsed

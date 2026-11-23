@@ -1,13 +1,14 @@
 """Paddle and Docling evidence for optional image+structure VLM stages."""
 
 import copy
+import json
 import re
 import time
 
 from PIL import Image
 
 from .document_names import DocumentNameOrders
-from .extraction_prompts import HYBRID_RULES
+from .extraction_prompts import COMPACT_HYBRID_RULES, HYBRID_RULES
 from .io import read_json, write_json
 from .name_parts import classify_name_pair
 from .person_roles import filter_page_people
@@ -18,6 +19,37 @@ from .unlimited_assignment import source_rows
 VERSION = "paddle-visual-hints-v3-literature-guidelines"
 DOCLING_HYBRID_VERSION = "docling-vlm-assist-v1"
 INSTRUCTIONS = HYBRID_RULES
+# Bound only the optional Paddle payload. Image and output budgets stay independent.
+HINT_BYTE_BUDGET = 8192
+
+
+def prompt_hints(hints):
+    """Keep one compact reading per physical row. Full native evidence remains in the run."""
+    if hints.get("version") != VERSION:
+        return hints  # Other providers have their own evidence contract.
+    if any(row["cells"] for row in hints["rows"]):
+        return dict(ocr_rows=[
+            [cell[0] if cell[-1] is None or cell[-1] >= 0.5 else None for cell in row["cells"]]
+            for row in hints["rows"]
+        ])
+    if hints["table_rows"]:
+        return dict(ocr_table_rows=[[c[3] for c in cells] for _, _, cells in hints["table_rows"]])
+    return dict(ocr_text=hints.get("plain_text"))
+
+
+def hybrid_prompt(hints, *, force_compact: bool = False):
+    payload = json.dumps(hints, ensure_ascii=False, separators=(",", ":"))
+    size = len(payload.encode("utf-8"))
+    is_paddle = hints.get("version") == VERSION
+    compact = is_paddle and (force_compact or size > HINT_BYTE_BUDGET)
+    if compact:
+        payload = json.dumps(prompt_hints(hints), ensure_ascii=False, separators=(",", ":"))
+    rules = COMPACT_HYBRID_RULES if compact else INSTRUCTIONS
+    mode = "compact_rows_oom_fallback" if (compact and force_compact and size <= HINT_BYTE_BUDGET) else (
+        "compact_rows" if compact else "full"
+    )
+    return rules + payload, dict(mode=mode, full_bytes=size,
+                                 submitted_bytes=len(payload.encode("utf-8")), threshold_bytes=HINT_BYTE_BUDGET)
 
 
 

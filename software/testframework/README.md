@@ -1,24 +1,40 @@
 # Separates Testframework für PDF-Teilnehmerlisten
 
-Seit 18.11.2026 verwenden neue lokale Starts **Qwen3-VL-8B-Instruct in LLM.int8**
-für `vlm` und `ocr_vlm` (gleicher Checkpoint, keine CPU-Auslagerung; Bildencoder
-weiterhin BF16). Basis: `configs/benchmark-vlm8b.yaml`; die Vierer-/Fünferstarter
-wählen `benchmark-four-vlm8b.yaml` beziehungsweise `benchmark-five-vlm8b.yaml`.
-Textmodell, Bildauflösung, Prompts und Metriken bleiben unverändert. Die bisherigen
-4B-Profile bleiben für ausdrückliche Vergleichsläufe erhalten. Einzelheiten zu
-Speicher, Download und wissenschaftlicher Vergleichbarkeit:
-[größeres VLM](../docs/gpu-inference.md#größeres-vlm-im-testframework-18112026).
+Seit 20.11.2026 verwenden die lokalen Starter **Qwen3-8B** für `ocr_llm` und
+`paddle_llm` sowie **Qwen3-VL-8B-Instruct** für `vlm` und `ocr_vlm`.
+Die Sprachschichten beider Modelle laufen in LLM.int8. Die Profile heißen
+`benchmark-8b.yaml`, `benchmark-four-8b.yaml` und `benchmark-five-8b.yaml`.
+Modellrevisionen und Unterschiede der Eingaben sind im GPU-Handbuch dokumentiert.
+[8B-Modellvergleich](../docs/gpu-inference.md#vergleich-mit-8b-textmodell)
 
-Beispiel: `start_testframework_5.cmd --documents 3` startet den nächsten Test mit
-dem größeren VLM. Für einen 4B-Vergleich explizit
-`start_testframework_5.cmd --extraction-config configs/benchmark-five.yaml --documents 3`
-angeben. Alte HTML-Dateien bleiben Ergebnisse ihrer damaligen Modelle; zur
-8B-Bewertung ist ein neuer Extraktionslauf erforderlich.
+`start_testframework_5.cmd --documents 3 --sample-seed 42` erzeugt einen neuen
+Bericht für drei gemeinsam gezogene PDFs. Für einen Vergleich auf derselben
+Stichprobe lässt sich mit `--extraction-config configs/benchmark-five-vlm8b.yaml`
+das frühere 4B-Text-/8B-Bildprofil auswählen, mit
+`--extraction-config configs/benchmark-five.yaml` das 4B-Modellpaar.
 
 Neue Berichte verlinken [Handschrift vs. Maschinenschrift](../docs/schriftart.md#analyseseite-handschrift-vs-maschinenschrift):
 Feldverteilung, Qualität und Fehleranteile nach GT-Teilnehmer-Schriftart, mit
 Diagrammen und Filtern für Verfahren, Feld, Dokument und h/m/g/unklassifiziert.
 Unabhängig geprüfter Dokumentinhalt bleibt eine separate Bewertungsgrundlage.
+
+## Teilnehmerprüfung und Vergleichs-IDs
+
+Bei neuen Vergleichen entfernt `matching.strip_numeric_q_prefix` ein einzelnes
+großes Q unmittelbar vor einer vollständigen Ziffernfolge. Anschließend gilt die
+konfigurierte Nullennormalisierung. So kann `Q00123` im strukturierten Vergleich
+mit `123` übereinstimmen. Der Rohvergleich zählt die Originalzeichenfolgen.
+Gespeicherte Vergleichskonfigurationen ohne den neuen Schalter behalten die
+bisherige Regel.
+
+Die Seite **Extraktionsfehleranalyse** zeigt pro PDF-Seite die Verarbeitungsstufe
+belegter OCR-Zeilen, Feldformathinweise und die beiden ID-Werte. Bei Bildmodellen
+ohne positionsgebundene Zeilen-ID bleibt eine fehlende physische Teilnehmerzeile
+am Original zu prüfen. Im Abschnitt zu möglichen Doppeleinträgen stehen beide
+Ausgabezeilen, ihre tatsächlichen Referenzzuordnungen und gegebenenfalls eine
+gemeinsame Referenzzeile. Beide Ausgaben bleiben erhalten.
+
+[Verfahrensregeln, Referenzergebnisse und GPU-Laufzeiten](../docs/teilnehmerpruefung.md)
 
 ## Anzahl der Test-PDFs beim CMD-Start
 
@@ -278,7 +294,7 @@ reference:
 ## Startvarianten
 
 Alle folgenden Befehle aus `software/` ausführen. Ohne Optionen verwendet `run`
-die sechs Verfahren aus `configs/benchmark-vlm8b.yaml`:
+die sechs Verfahren aus `configs/benchmark-8b.yaml`:
 
 ```powershell
 .\.venv\Scripts\python.exe testframework/main.py run
@@ -303,8 +319,8 @@ Sie zeigen pro derselben Referenzperson und demselben Feld Korrekturen und
 Verschlechterungen, Exact Match, Zeichendistanzen und gepaarte CER. Die
 eingefrorenen VLM-Einstellungen und Seitenbild-Hashes werden kontrolliert.
 Die üblichen Einzelmetriken bestrafen zusätzliche Ausgaben weiterhin separat.
-Die neuen Textgewichte Qwen3-4B-Instruct-2507 müssen vorab eingerichtet sein;
-fehlende Modelle werden als `unavailable` ausgewiesen.
+Die Modellgewichte aus dem gewählten Profil müssen lokal bereitliegen.
+Fehlende Modelle werden als `unavailable` ausgewiesen.
 
 Die Referenz enthält ausschließlich Unterzeichner, aber keine einzelnen Signaturlabels. Daher deaktiviert dieses Framework
 standardmäßig die zusätzlichen VLM-Signaturdetailaufrufe (`signature_detail_checks: false`).

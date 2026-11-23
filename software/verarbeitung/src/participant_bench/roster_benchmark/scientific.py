@@ -693,7 +693,7 @@ def analyze(
         errors=error_summary,
         metric_audit=metric_audit,
         dashboard=dashboard_rows,
-        normalization_rule=user_id_rule(config.matching.ignore_leading_user_id_zeros),
+        normalization_rule=user_id_rule(config.matching.ignore_leading_user_id_zeros, config.matching.strip_numeric_q_prefix),
         normalization_config=config.matching.model_dump(),
         definitions=QUALITY_DEFINITIONS,
         bootstrap=dict(

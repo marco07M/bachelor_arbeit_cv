@@ -177,7 +177,7 @@ die Zuordnung verändern, welche ausgegebenen Werte bewertbar sind; deshalb werd
 <h2>Felder getrennt</h2><div class="scroll"><table><tr><th>Verfahren</th><th>Feld</th><th>{DETECTED_LABEL}</th>
 <th>Exakter Feld-Recall</th><th>Exakt / bewertbar</th><th>Falsch</th><th>Fehlend</th><th>Ausgeschlossen</th></tr>{''.join(field_html)}</table></div>
 <p>NFC und vereinheitlichte Leerzeichen; Namen/Kurzzeichen laut Konfiguration ohne Beachtung der Groß-/Kleinschreibung.
-{escape(user_id_rule(matching.ignore_leading_user_id_zeros))} Leere/maskierte Referenz-IDs werden ausgeschlossen.
+{escape(user_id_rule(matching.ignore_leading_user_id_zeros, matching.strip_numeric_q_prefix))} Leere/maskierte Referenz-IDs werden ausgeschlossen.
 Modell-Platzhalter und unbekannte Modell-IDs bei lesbarer Referenz bleiben Fehler in Exact Match und nutzbarer Coverage;
 für die neue Textähnlichkeit wird jede nichtleere Angabe wörtlich verglichen, auch ein Platzhalter.
 Nicht annotierte leere Referenzzellen bleiben unbekannt. Nachweislich leere Zellen werden separat bewertet und geben keine positiven Informationspunkte.

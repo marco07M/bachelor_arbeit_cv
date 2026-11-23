@@ -1,9 +1,35 @@
 ﻿# GPU-Ausführung des Hauptvergleichs
 
+## Vergleich mit 8B-Textmodell
+
+Seit 20.11.2026 lädt der lokale CMD-Start das Profil `configs/benchmark-8b.yaml`.
+`ocr_llm` und die Feldzuordnung von `paddle_llm` verwenden Qwen3-8B aus
+`models/qwen3-8b`, Revision `b968826d9c46dd6066d109eabc6255188de91218`.
+Das Chat-Template läuft mit `enable_thinking=False`. `vlm` und `ocr_vlm`
+verwenden Qwen3-VL-8B-Instruct, Revision `0c351dd01ed87e9c1b53cbc748cba10e6187ff3b`.
+
+Beide Sprachdecoder nutzen LLM.int8 auf CUDA, dasselbe GPU-Budget von 11 GiB,
+SDPA mit wiederholten KV-Köpfen und Greedy-Decoding. Die Modellgrenzen sind
+12.000 Eingabe- und 8.192 Ausgabetoken. Einzelne Stufen haben engere Grenzen,
+etwa 4.096 Ausgabetoken für die Paddle-Feldzuordnung. Der Bildencoder läuft
+in BF16. Modellfamilie, Größenklasse und Quantisierung sind damit vergleichbar.
+Die Checkpoints haben unterschiedliches Training. Tesseract und Paddle liefern
+OCR-Belege, das direkte VLM erhält das Seitenbild, der Hybrid zusätzlich Paddle-Belege.
+Qualitätsunterschiede beziehen sich auf diese vollständigen Verfahren.
+
+Auf einem neu eingerichteten Rechner die beiden festgelegten Checkpoints aus
+`software/` bereitstellen und anschließend dieselben Dokumente auswerten.
+
+```cmd
+.\.venv\Scripts\participant-bench.exe download-models --config configs/benchmark-8b.yaml --method ocr_llm --transport range
+.\.venv\Scripts\participant-bench.exe download-models --config configs/benchmark-8b.yaml --method vlm --transport range
+start_testframework_5.cmd --documents 3 --sample-seed 42
+```
+
 ## Größeres VLM im Testframework (18.11.2026)
 
-Die lokalen Testframework-Starter verwenden jetzt ein ausdrücklich separates
-8B-Profil. `benchmark-vlm8b.yaml` enthält die bisherigen sechs Verfahren;
+Die lokalen Testframework-Starter verwendeten ab 18.11. ein separates Profil
+für das größere Bildmodell. `benchmark-vlm8b.yaml` enthält die damaligen sechs Verfahren;
 `benchmark-five-vlm8b.yaml` die Nutzerwahl aus Regeln/Tesseract+LLM/Paddle+LLM/
 VLM/OCR+VLM, `benchmark-four-vlm8b.yaml` dieselbe Viererauswahl ohne Tesseract+LLM.
 Das feste 4B-Hauptvergleichsprofil `benchmark.yaml` wird nicht umdefiniert.
@@ -32,7 +58,7 @@ angewendet. Einrichtung aus `software/`:
 
 ```powershell
 .\.venv\Scripts\participant-bench.exe download-models --config configs/benchmark-vlm8b.yaml --method vlm --transport range
-start_testframework_5.cmd --documents 3
+start_testframework_5.cmd --extraction-config configs/benchmark-five-vlm8b.yaml --documents 3
 ```
 
 Nur öffentliche Modellgewichte werden heruntergeladen; Dokumentinferenz bleibt
@@ -108,6 +134,6 @@ unter dokumentierten, vergleichbaren Betriebsbedingungen ausführen.
 ## Frühere Modelle
 
 Gespeicherte Läufe und ältere Gewichte werden nicht verändert.
-1.7B- und frühere Text-8B-Konfigurationen gehören zu früheren Experimenten und sind keine
-Bestandteile des aktuellen Hauptvergleichs. Nach Code-/Modelländerungen einen
+Das feste 4B-Protokoll und die expliziten 8B-Profile lassen sich über den Namen
+der Konfiguration auswählen. Nach Code-/Modelländerungen einen
 neuen Lauf starten; --resume setzt nur identische Konfigurationen fort.

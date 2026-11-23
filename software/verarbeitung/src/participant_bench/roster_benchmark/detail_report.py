@@ -439,7 +439,7 @@ def render_details(output: Path, *, source_run: Path | None = None) -> Path:
                "Referenz-Snapshot dieses Vergleichs.</p>" +
                "<div class='box'><strong>Normalisierung:</strong> Unicode NFC und vereinheitlichte Leerzeichen bei Namen/" 
                "Kurzzeichen; Groß-/Kleinschreibung gemäß gespeicherter Konfiguration. "
-               + esc(user_id_rule(config.matching.ignore_leading_user_id_zeros)) +
+               + esc(user_id_rule(config.matching.ignore_leading_user_id_zeros, config.matching.strip_numeric_q_prefix)) +
                " Bindestriche, Akzente und andere Zeichen werden nicht entfernt. "
                f"Unsichere ausgegebene Textwerte werden {'bewertet' if config.matching.score_uncertain_values else 'nicht bewertet'}. "
                "Levenshtein-Ähnlichkeit = 1 − Distanz / maximale Zeichenlänge. Leere/maskierte Referenzwerte sind "

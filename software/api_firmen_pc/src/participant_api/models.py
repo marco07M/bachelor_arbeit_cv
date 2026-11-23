@@ -13,7 +13,7 @@ import urllib.parse
 import urllib.request
 from typing import Any
 
-from participant_bench.config import Config, ModelConfig
+from participant_bench.config import VISION_METHODS, Config, ModelConfig
 from participant_bench.models import LocalModel, Unavailable, build_system, generation_schema
 from participant_bench.progress import Progress
 from participant_bench.schema import OCRTextPageResponse, VisualCellPageResponse
@@ -275,7 +275,7 @@ class APIModel(LocalModel):
         response_type: type[BaseModel] | None = None,
         system_prompt: str | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        response_type = response_type or (VisualCellPageResponse if self.method == "vlm" else OCRTextPageResponse)
+        response_type = response_type or (VisualCellPageResponse if self.method in VISION_METHODS else OCRTextPageResponse)
         system = build_system(self.method, response_type, system_prompt)
         content = [{"type": "text", "text": text}]
         if image is not None:

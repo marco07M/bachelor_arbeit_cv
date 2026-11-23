@@ -186,6 +186,14 @@ class VisualCellParticipant(PersonRole):
     row_ref: str | None = None
     first_name: str | None
     last_name: str | None
+    personnel_number: str | None = Field(
+        default=None,
+        description="Printed or handwritten personnel number / user ID / employee ID for this row if visible, else null.",
+    )
+    department: str | None = Field(
+        default=None,
+        description="Department, Kurzzeichen, organization or cost center for this row if visible, else null.",
+    )
     identity_cells: list[str | None] = Field(description=(
         "Exactly one cell per identity_headers column, in the same left-to-right order. "
         "Include name and row-number cells too. Keep empty cells as ''. "

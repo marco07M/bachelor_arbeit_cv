@@ -3,11 +3,13 @@
 from collections import Counter
 
 from ..evaluation import edits
+from ..field_signals import IDENTITY_REVIEW
 from ..output_order import ordered_rows
 from ..person_roles import UNCONFIRMED_ROLE
 from ..reference_states import reference_state
 from ..signatures import evaluation_evidence
 from ..writing_style import STYLES
+from .duplicate_review import duplicate_review
 from .field_assessment import alignment_unclear, assess
 from .matching import FIELDS, align, normalize, similarity, unmatched_review, values
 
@@ -299,6 +301,7 @@ def course_metrics(
     if any(person.class_id != class_id for person in references):
         raise ValueError("Referenzzeilen verschiedener Schulungen dürfen nicht gemeinsam zugeordnet werden")
     matches, issues, candidates = align(predictions, references, config, reference_config)
+    duplicates = duplicate_review(predictions, references, config, reference_config)
     by_reference = {match.reference: match for match in matches}
     fields = {field: empty_counts() for field in FIELDS}
     details, rows = [], []
@@ -315,6 +318,19 @@ def course_metrics(
         review_reasons = list(match.review_reasons) if match else []
         if role_review:
             review_reasons.append("role_unconfirmed")
+        if match and match.prediction in duplicates:
+            peers = duplicates[match.prediction]
+            if any(peer.get("kind", "possible_duplicate") != "conflicting_user_id" for peer in peers):
+                review_reasons.append("possible_duplicate_entry")
+            if any(peer.get("kind") == "conflicting_user_id" for peer in peers):
+                review_reasons.append("conflicting_duplicate_user_id")
+            if any(len(peer["reference_rows"]) == 1 and peer["reference_rows"][0] != reference.row_number
+                   for peer in peers):
+                review_reasons.append("duplicate_reference_conflict")
+        if prediction and IDENTITY_REVIEW in prediction.person.review_notes:
+            review_reasons.append("implausible_identity")
+        elif prediction and any("Manuelle Prüfung erforderlich." in note for note in prediction.person.review_notes):
+            review_reasons.append("field_format_review")
         actual = values(prediction, config) if prediction else dict.fromkeys(FIELDS)
         original = {
             field: getattr(prediction.person, model_field).value if prediction else None
@@ -337,6 +353,7 @@ def course_metrics(
             matching_mode=config.mode,
             name_swapped=swapped,
             matching_review_reasons=" | ".join(review_reasons),
+            possible_duplicate_entries=duplicates.get(match.prediction, []) if match else [],
             excluded_from_quality=False,
             reference_assignment="matched" if match else "missing",
             exclusion_reason_participant="Referenzperson bleibt unabhängig vom Signaturstatus vollständig bewertet.",
@@ -444,6 +461,18 @@ def course_metrics(
     for i, status in issues.items():
         prediction = predictions[i]
         decision = unmatched_review(prediction, references, config, reference_config, status)
+        if i in duplicates:
+            has_possible_dup = any(
+                peer.get("kind", "possible_duplicate") != "conflicting_user_id" for peer in duplicates[i]
+            )
+            if has_possible_dup:
+                decision.update(excluded_from_quality=False, manual_review_required=True,
+                                exclusion_reason_participant="Mögliche doppelte Eintragung. Zeilenbelege prüfen.")
+            elif not decision["excluded_from_quality"]:
+                decision.update(
+                    manual_review_required=True,
+                    exclusion_reason_participant="Widersprüchliche ID-Dopplung bei unterschiedlichen Personen. Zeilenbelege prüfen.",
+                )
         excluded = decision["excluded_from_quality"]
         row = dict(
             class_id=class_id,
@@ -459,6 +488,7 @@ def course_metrics(
             fully_exact=False,
             matching_mode=config.mode,
             matching_review_reasons=status,
+            possible_duplicate_entries=duplicates.get(i, []),
             **decision,
         )
         row["review_required"] = not excluded

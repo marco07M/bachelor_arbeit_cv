@@ -6,6 +6,9 @@ import time
 import cv2
 import numpy as np
 
+from .column_headers import field_roles
+from .field_signals import is_date_token, plausible_name
+from .name_parts import infer_column_tiebreaker, split_combined_name
 from .ocr import grid_masks
 from .schema import TEXT_FIELDS, Box, Participant, TextField
 from .signatures import row_regions
@@ -27,7 +30,7 @@ def line_positions(mask, axis, fraction=0.25):
 def find_headers(words, aliases, row_tolerance):
     """Match exact configured labels, including labels split into adjacent OCR words."""
     normalized = {field: {token_key(alias) for alias in values} for field, values in aliases.items()}
-    headers = {}
+    matches = []
     for word in words:
         key = token_key(word["text"])
         if not key or not any(label.startswith(key) for values in normalized.values() for label in values):
@@ -43,27 +46,164 @@ def find_headers(words, aliases, row_tolerance):
             if other["bbox"]["x0"] - candidates[-1]["bbox"]["x1"] > 0.035:
                 break
             candidates.append(other)
-        for length in range(1, len(candidates) + 1):
+        matched = False
+        for length in range(len(candidates), 0, -1):
             group = candidates[:length]
             combined = "".join(token_key(w["text"]) for w in group)
             for field, values in normalized.items():
-                if combined not in values or field in headers:
+                if combined not in values:
                     continue
-                headers[field] = dict(word, text=" ".join(w["text"] for w in group), bbox={
+                entry = dict(word, text=" ".join(w["text"] for w in group), bbox={
                     "x0": min(w["bbox"]["x0"] for w in group),
                     "y0": min(w["bbox"]["y0"] for w in group),
                     "x1": max(w["bbox"]["x1"] for w in group),
                     "y1": max(w["bbox"]["y1"] for w in group),
                 })
+                matches.append((center, field, entry))
+                matched = True
+            if matched:
+                break
+    if not matches:
+        return {}
+    band_tol = max(row_tolerance * 2.5, 0.025)
+    clusters = []
+    for center, field, entry in sorted(matches, key=lambda item: (item[0], item[2]["bbox"]["x0"])):
+        if not clusters or abs(center - clusters[-1][0]) > band_tol:
+            clusters.append([center, {}])
+        if field not in clusters[-1][1]:
+            clusters[-1][1][field] = entry
+    best_y, best_headers = max(
+        clusters,
+        key=lambda item: (
+            len(item[1]),
+            len((set(item[1]) & set(TEXT_FIELDS)) | ({"first_name", "last_name"} if "full_name" in item[1] else set())),
+            -item[0],
+        ),
+    )
+    _ = best_y
+    return best_headers
+
+
+def _fuzzy_or_role_headers(words, existing_headers, row_tolerance):
+    """Supplement a rule header row using fuzzy/synonym role recognition without touching find_headers()."""
+    headers = dict(existing_headers)
+    band_tol = max(row_tolerance * 2.5, 0.025)
+
+    def role_of(text):
+        found = field_roles(text)
+        if not found:
+            return None
+        if {"first_name", "last_name"} <= found:
+            return "full_name"
+        if len(found) == 1:
+            return next(iter(found))
+        return None
+
+    if headers:
+        ys = [(w["bbox"]["y0"] + w["bbox"]["y1"]) / 2 for w in headers.values()]
+        target_y = sum(ys) / len(ys)
+        row_words = sorted(
+            (w for w in words if abs((w["bbox"]["y0"] + w["bbox"]["y1"]) / 2 - target_y) <= band_tol),
+            key=lambda w: w["bbox"]["x0"],
+        )
+    else:
+        candidates = []
+        for word in sorted(words, key=lambda w: ((w["bbox"]["y0"] + w["bbox"]["y1"]) / 2, w["bbox"]["x0"])):
+            center = (word["bbox"]["y0"] + word["bbox"]["y1"]) / 2
+            neighbors = sorted((
+                other for other in words
+                if other["bbox"]["x0"] >= word["bbox"]["x1"]
+                and abs((other["bbox"]["y0"] + other["bbox"]["y1"]) / 2 - center) <= row_tolerance
+            ), key=lambda other: other["bbox"]["x0"])
+            group = [word]
+            if neighbors and neighbors[0]["bbox"]["x0"] - word["bbox"]["x1"] <= 0.035:
+                group2 = [word, neighbors[0]]
+                r2 = role_of(" ".join(w["text"] for w in group2))
+                if r2:
+                    group = group2
+                    role = r2
+                else:
+                    role = role_of(word["text"])
+            else:
+                role = role_of(word["text"])
+            if role:
+                entry = dict(word, text=" ".join(w["text"] for w in group), bbox={
+                    "x0": min(w["bbox"]["x0"] for w in group),
+                    "y0": min(w["bbox"]["y0"] for w in group),
+                    "x1": max(w["bbox"]["x1"] for w in group),
+                    "y1": max(w["bbox"]["y1"] for w in group),
+                })
+                candidates.append((center, role, entry))
+        clusters = []
+        for center, role, entry in candidates:
+            if not clusters or abs(center - clusters[-1][0]) > band_tol:
+                clusters.append([center, {}])
+            clusters[-1][1].setdefault(role, entry)
+        viable = [
+            c for c in clusters
+            if len(c[1]) >= 2 and (set(c[1]) & (set(TEXT_FIELDS) | {"full_name"}))
+        ]
+        if not viable:
+            return headers
+        _, best = max(
+            viable,
+            key=lambda item: (
+                len(item[1]),
+                len((set(item[1]) & set(TEXT_FIELDS)) | ({"first_name", "last_name"} if "full_name" in item[1] else set())),
+                -item[0],
+            ),
+        )
+        return best
+
+    for idx, word in enumerate(row_words):
+        group = [word]
+        if idx + 1 < len(row_words) and row_words[idx + 1]["bbox"]["x0"] - word["bbox"]["x1"] <= 0.035:
+            combined_role = role_of(word["text"] + " " + row_words[idx + 1]["text"])
+            if combined_role:
+                group = [word, row_words[idx + 1]]
+                role = combined_role
+            else:
+                role = role_of(word["text"])
+        else:
+            role = role_of(word["text"])
+        if role and role not in headers:
+            if role == "full_name" and ("first_name" in headers or "last_name" in headers):
+                continue
+            if role in ("first_name", "last_name") and "full_name" in headers:
+                continue
+            headers[role] = dict(word, text=" ".join(w["text"] for w in group), bbox={
+                "x0": min(w["bbox"]["x0"] for w in group),
+                "y0": min(w["bbox"]["y0"] for w in group),
+                "x1": max(w["bbox"]["x1"] for w in group),
+                "y1": max(w["bbox"]["y1"] for w in group),
+            })
     return headers
 
 
-def layout(image, data, config):
+def _compatible_rule_vlines(previous_context, current_vlines):
+    if not previous_context or not current_vlines:
+        return False
+    prev_cols = previous_context.get("columns") or {}
+    text_edges = sorted({
+        edge
+        for field, (left, right) in prev_cols.items()
+        if field in (*TEXT_FIELDS, "full_name")
+        for edge in (left, right)
+    })
+    if len(text_edges) < 2:
+        return False
+    matched = sum(any(abs(edge - v) <= 0.035 for v in current_vlines) for edge in text_edges)
+    return matched >= max(2, len(text_edges) - 1)
+
+
+def _layout_with_context(image, data, config, previous_context=None):
     _, horizontal, vertical = grid_masks(image)
     hlines = line_positions(horizontal, 1)
     vlines = line_positions(vertical, 0, 0.05)
     words = data["words"]
     headers = find_headers(words, config.rules.header_aliases, config.rules.row_tolerance)
+    if not config.rules.columns and config.rules.body_top is None:
+        headers = _fuzzy_or_role_headers(words, headers, config.rules.row_tolerance)
     columns = dict(config.rules.columns)
     anchors = sorted((w["bbox"]["x0"], name, w) for name, w in headers.items())
     for index, (x, name, word) in enumerate(anchors):
@@ -80,14 +220,25 @@ def layout(image, data, config):
             if right > left:
                 columns[name] = (left, right)
     top = config.rules.body_top
+    inherited_notes = []
+    next_context = previous_context
     if top is None:
-        if len(headers) < 3 and len(set(headers).intersection(TEXT_FIELDS)) < 2:
+        effective_text = (set(headers) & set(TEXT_FIELDS)) | (
+            {"first_name", "last_name"} if "full_name" in headers else set()
+        )
+        if not headers and not config.rules.columns and _compatible_rule_vlines(previous_context, vlines):
+            columns = dict(previous_context["columns"])
+            top = hlines[0] if len(hlines) >= 2 else 0.05
+            inherited_notes.append("Spaltenstruktur von vorheriger PDF-Seite übernommen; OCR-Zeilen manuell prüfen")
+        elif len(headers) < 3 and len(effective_text) < 2:
             found = ", ".join(sorted(headers)) or "keine"
             return [], columns, [
                 f"Spaltenüberschriften nicht ausreichend erkannt ({found}). "
                 "Für diese Vorlage rules.columns und rules.body_top konfigurieren; OCR-Text manuell prüfen."
-            ]
-        top = max(w["bbox"]["y1"] for w in headers.values()) + 0.002
+            ], next_context
+        else:
+            top = max(w["bbox"]["y1"] for w in headers.values()) + 0.002
+            next_context = dict(columns=dict(columns), vlines=list(vlines))
     bottom = config.rules.body_bottom
     rows = []
     boundaries = [v for v in hlines if v > top and v <= bottom]
@@ -113,7 +264,12 @@ def layout(image, data, config):
             )
             for _, group in groups
         ]
-    notes = [] if len(boundaries) >= 2 else ["Rows from word baselines; wrapped text may split participants"]
+    notes = inherited_notes + ([] if len(boundaries) >= 2 else ["Rows from word baselines; wrapped text may split participants"])
+    return rows, columns, notes, next_context
+
+
+def layout(image, data, config):
+    rows, columns, notes, _ = _layout_with_context(image, data, config)
     return rows, columns, notes
 
 
@@ -146,9 +302,34 @@ def signature(image, box: Box | None, data, config):
     return None, "uncertain", "Ink/printed marks present; no validated positive signature classifier"
 
 
-def extract_rules(image, data, config):
+def _row_words(words, x0, x1, y0, y1):
+    selected = [
+        w
+        for w in words
+        if x0 <= (w["bbox"]["x0"] + w["bbox"]["x1"]) / 2 < x1
+        and y0 <= (w["bbox"]["y0"] + w["bbox"]["y1"]) / 2 < y1
+    ]
+    selected.sort(key=lambda w: (round(w["bbox"]["y0"], 2), w["bbox"]["x0"]))
+    return selected
+
+
+def extract_rules_with_context(image, data, config, previous_context=None):
     start = time.perf_counter()
-    rows, columns, notes = layout(image, data, config)
+    rows, columns, notes, next_context = _layout_with_context(image, data, config, previous_context)
+    combined_name_mode = (
+        "full_name" in columns and "first_name" not in columns and "last_name" not in columns
+    )
+    tiebreaker = "family_given"
+    if combined_name_mode:
+        fx0, fx1 = columns["full_name"]
+        samples = [
+            " ".join(w["text"] for w in _row_words(data["words"], fx0, fx1, y0, y1))
+            for y0, y1 in rows
+        ]
+        samples = [s for s in samples if s and not field_roles(s) and not is_date_token(s)]
+        if samples:
+            tiebreaker = infer_column_tiebreaker(samples)
+
     participants, signature_seconds = [], 0.0
     for y0, y1 in rows:
         fields = {}
@@ -158,19 +339,33 @@ def extract_rules(image, data, config):
                 continue
             x0, x1 = columns[name]
             box = Box(x0=x0, y0=y0, x1=x1, y1=y1)
-            words = [
-                w
-                for w in data["words"]
-                if x0 <= (w["bbox"]["x0"] + w["bbox"]["x1"]) / 2 < x1
-                and y0 <= (w["bbox"]["y0"] + w["bbox"]["y1"]) / 2 < y1
-            ]
-            words.sort(key=lambda w: (round(w["bbox"]["y0"], 2), w["bbox"]["x0"]))
+            words = _row_words(data["words"], x0, x1, y0, y1)
             value = " ".join(w["text"] for w in words)
             state = "read" if value else "empty"
             if words and any(w["ocr_confidence"] is not None and w["ocr_confidence"] < 30 for w in words):
                 state = "uncertain"
             fields[name] = TextField(value=value if value else None, state=state, bbox=box)
+        if combined_name_mode:
+            fx0, fx1 = columns["full_name"]
+            fbox = Box(x0=fx0, y0=y0, x1=fx1, y1=y1)
+            fwords = _row_words(data["words"], fx0, fx1, y0, y1)
+            raw_name = " ".join(w["text"] for w in fwords).strip()
+            if raw_name and not field_roles(raw_name) and not is_date_token(raw_name):
+                split = split_combined_name(raw_name, default_order=tiebreaker)
+                low_conf = any(w["ocr_confidence"] is not None and w["ocr_confidence"] < 30 for w in fwords)
+                if split is not None:
+                    fn, ln, _ = split
+                    st = "uncertain" if low_conf else "read"
+                    fields["first_name"] = TextField(value=fn, state=st, bbox=fbox)
+                    fields["last_name"] = TextField(value=ln, state=st, bbox=fbox)
+                elif plausible_name(raw_name):
+                    fields["last_name"] = TextField(value=raw_name, state="uncertain", bbox=fbox)
+            elif not raw_name:
+                fields["first_name"] = TextField(value=None, state="empty", bbox=fbox)
+                fields["last_name"] = TextField(value=None, state="empty", bbox=fbox)
         if not any(f.value for f in fields.values()):
+            continue
+        if all(field_roles(f.value) for f in fields.values() if f.value):
             continue
         row_ref = None
         if "row_ref" in columns:
@@ -185,7 +380,7 @@ def extract_rules(image, data, config):
             if len(candidates) == 1:
                 row_ref = candidates[0]
         sig_box = None
-        if "signature" in columns and not notes:
+        if "signature" in columns and not [n for n in notes if not n.startswith("Spaltenstruktur von vorheriger")]:
             sig_box = Box(x0=columns["signature"][0], y0=y0, x1=columns["signature"][1], y1=y1)
         sig_start = time.perf_counter()
         present, state, note = signature(image, sig_box, data, config)
@@ -209,7 +404,13 @@ def extract_rules(image, data, config):
             "structure_seconds": time.perf_counter() - start - signature_seconds,
             "signature_seconds": signature_seconds,
         },
+        next_context,
     )
+
+
+def extract_rules(image, data, config):
+    participants, notes, timings, _ = extract_rules_with_context(image, data, config)
+    return participants, notes, timings
 
 
 def attach_signatures(participants, image, data, config):

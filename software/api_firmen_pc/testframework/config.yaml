@@ -21,6 +21,7 @@ matching:
   exclude_probably_unsigned_extras: true  # post-matching, requires row-local signature evidence
   compare_name_orientations: true
   ignore_leading_user_id_zeros: true
+  strip_numeric_q_prefix: true
   mode: best_fit
   minimum_similarity: 0.80
   minimum_name_similarity: 0.70

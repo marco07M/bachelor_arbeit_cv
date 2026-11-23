@@ -359,6 +359,27 @@ def test_api_vlm_uses_physical_cells_and_preserves_an_empty_employee_id(service)
         model.close()
 
 
+def test_api_ocr_vlm_uses_visual_cell_schema_when_configured(service):
+    result = {
+        "identity_headers": ["Benutzer", "Benutzername", "Kurzzeichen"],
+        "participants": [{"row_ref": "1", "first_name": "Anna", "last_name": "Weber",
+                          "identity_cells": ["001234", "Weber, Anna", "AB-12"], "signature_present": None}],
+        "page_text": None,
+    }
+    service.custom = {"choices": [{"message": {"content": json.dumps(result)}, "finish_reason": "stop"}]}
+    spec = api_spec(service, response_format="json_schema")
+    model = APIModel("ocr_vlm", Config(methods=["vlm"], models={"vlm": spec, "ocr_vlm": spec}))
+    try:
+        hints = {"version": "paddle-visual-hints-v3-literature-guidelines", "rows": [], "table_rows": [], "plain_text": ""}
+        with Image.new("RGB", (256, 256), "white") as image:
+            people, _, status, _ = model.extract(image, {"hints": hints})
+        assert status == "success" and len(people) == 1
+        request = json.loads(service.requests[-1]["body"])
+        assert request["response_format"]["json_schema"]["name"] == "VisualCellPageResponse"
+    finally:
+        model.close()
+
+
 def test_text_api_preserves_ocr_grounding_contract_and_rejects_unobserved_fields(service):
     model = APIModel("ocr_llm", Config(methods=["ocr_llm"], models={"ocr_llm": api_spec(service)}))
     service.custom = {

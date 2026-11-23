@@ -50,6 +50,13 @@ class Unavailable(RuntimeError):
     pass
 
 
+def _is_cuda_oom(exc: BaseException, torch_module=None) -> bool:
+    oom_cls = getattr(getattr(torch_module, "cuda", None), "OutOfMemoryError", None)
+    if oom_cls is not None and isinstance(exc, oom_cls):
+        return True
+    return "out of memory" in str(exc).lower()
+
+
 _MODEL_BACKENDS = {}
 
 
@@ -159,6 +166,7 @@ def extraction_prompt_snapshot():
     """Data-free template/schema snapshot shared by extraction and frozen selection plans."""
     from . import extraction_prompts as rules
     from .column_context import VERSION as column_context_version
+    from .hybrid import HINT_BYTE_BUDGET
     from .schema import VisualPageResponse
     from .unlimited_assignment import PROMPT_VERSION as assignment_version
     from .unlimited_assignment import RECORD_SYSTEM, AssignmentResponse
@@ -191,6 +199,7 @@ def extraction_prompt_snapshot():
         name_order_version=rules.NAME_VERSION, name_order_system=rules.NAME_ORDER_SYSTEM,
         name_order_instructions=rules.NAME_RULES, name_order_schema=generation_schema(NameOrderDecision),
         vision_request=rules.VISION_REQUEST, hybrid_instructions=rules.HYBRID_RULES,
+        compact_hybrid_instructions=rules.COMPACT_HYBRID_RULES, hybrid_hint_budget_bytes=HINT_BYTE_BUDGET,
         compiled_systems=compiled, compiled_system_sha256={k:digest(v) for k,v in compiled.items()})
     payload["component_sha256"] = {k:digest(v) for k,v in payload.items()}
     return payload
@@ -373,25 +382,36 @@ def parse_response(raw: str):
 
 def check_ocr_evidence(participants, data):
     text = " ".join(data["text"].split()).casefold()
+    row_texts = [
+        " ".join(str(row.get("text") or "").split()).casefold()
+        for row in data.get("text_rows", [])
+    ]
+    cell_texts = [
+        " ".join(str(cell.get("text") or "").split()).casefold()
+        for row in data.get("text_rows", [])
+        for cell in row.get("cells", [])
+    ]
+    haystacks = [item for item in (text, *row_texts, *cell_texts) if item]
     for participant in participants:
         for name in TEXT_FIELDS:
             field = getattr(participant, name)
-            if field.value and " ".join(field.value.split()).casefold() not in text:
-                raise ValueError(f"Unsupported OCR field {name}: {field.value!r}")
-            if (
-                name == "personnel_number"
-                and field.value
-                and not re.search(r"(?<![^\W_])" + re.escape(field.value.casefold()) + r"(?![^\W_])", text)
-            ):
-                raise ValueError("Personnel number is not a complete observed OCR token/sequence")
+            if field.value:
+                needle = " ".join(field.value.split()).casefold()
+                if not any(needle in haystack for haystack in haystacks):
+                    raise ValueError(f"Unsupported OCR field {name}: {field.value!r}")
+                if name == "personnel_number":
+                    pattern = r"(?<![^\W_])" + re.escape(needle) + r"(?![^\W_])"
+                    if not any(re.search(pattern, haystack) for haystack in haystacks):
+                        raise ValueError("Personnel number is not a complete observed OCR token/sequence")
         if participant.row_ref and participant.row_ref not in [w["text"] for w in data["words"]]:
             raise ValueError("Row reference not present in OCR words")
 
 
 def complete_ocr_mapped_columns(people, proofs, source_rows, data):
-    """Recover combined-name splits and unique mapped department cells when column shift occurred."""
+    """Recover combined-name splits, unique mapped department cells, and shifted ID/org cells."""
     from .column_headers import field_roles
-    from .name_parts import infer_column_tiebreaker, split_combined_name
+    from .field_signals import is_personnel_number_token, looks_like_org_not_id
+    from .name_parts import classify_name_token, infer_column_tiebreaker, split_combined_name
     from .schema import TextField
 
     def literal(value, text):
@@ -399,6 +419,26 @@ def complete_ocr_mapped_columns(people, proofs, source_rows, data):
         return re.search(r"(?<![^\W_])(?<!['/’–-])" + pattern + r"(?![^\W_])(?!['/’–-])", text)
 
     trace = data.get("mapping_provenance") or {}
+    inherited = trace.get("status") == "inherited_from_previous_page"
+    if inherited:
+        for person, proof in zip(people, proofs, strict=True):
+            id_val = person.personnel_number.value
+            if id_val and looks_like_org_not_id(id_val):
+                shifted_bbox = person.personnel_number.bbox
+                prior_proof = proof.get("fields", {}).pop("personnel_number", None)
+                person.personnel_number = TextField(value=None, state="uncertain")
+                note = "personnel_number: Organisationskürzel auf Folgeseite erkannt; nicht als Personalnummer übernommen"
+                person.review_notes.append(note)
+                proof.setdefault("warnings", []).append(note)
+                if person.department.value is None and person.department.state != "empty":
+                    person.department = TextField(value=id_val, state="uncertain", bbox=shifted_bbox)
+                    if prior_proof:
+                        prior_proof["assignment_rule"] = "shifted_org_code_recovered_from_personnel_number"
+                        prior_proof["observation_state"] = "uncertain"
+                        proof.setdefault("fields", {})["department"] = prior_proof
+                    person.review_notes.append(
+                        "department: verschobenes Organisationskürzel aus Spaltenversatz übernommen; manuell prüfen"
+                    )
     if trace.get("status") not in ("detected_on_current_page", "updated_on_current_page", "inherited_from_previous_page"):
         return
     mapping = data.get("column_mapping") or {}
@@ -446,6 +486,15 @@ def complete_ocr_mapped_columns(people, proofs, source_rows, data):
             if len(dc_cells) == 1:
                 dc_cell = dc_cells[0]
                 val = dc_cell["text"].strip()
+                same_as_name = val.casefold() in {
+                    (person.first_name.value or "").strip().casefold(),
+                    (person.last_name.value or "").strip().casefold(),
+                } - {""}
+                if same_as_name or (inherited and (
+                    is_personnel_number_token(val)
+                    or classify_name_token(val.rstrip(",")) in ("given", "family")
+                )):
+                    continue
                 person.department = TextField(
                     value=val, state="uncertain",
                     bbox=Box.model_validate(dc_cell["bbox"]) if dc_cell.get("bbox") else None)
@@ -475,6 +524,9 @@ def parse_ocr_response(raw: str, data: dict, rejected_rows: list | None = None,
         rejected.extend(dict(output_index=index, stage="not_participant", error="Explizit als Kontext statt Person klassifiziert")
                         for index, row in enumerate(response.participants) if not row.is_participant)
         hint = data.get("name_column_hint")
+        from .row_recovery import mark_recovered, restore_mapped_rows
+
+        recovered = restore_mapped_rows(response, source_rows, data.get("mapping_provenance") or {})
         def validator(field, cell, match):
             columns = data.get("column_mapping", {}).get(field, [])
             if len(columns) == 1:
@@ -490,6 +542,7 @@ def parse_ocr_response(raw: str, data: dict, rejected_rows: list | None = None,
                 rejected.append(dict(output_index=index, stage="evidence", error=match[2],
                     source_row=response.participants[index].source_row))
         ground_positions(people, proofs, source_rows, {})
+        mark_recovered(people, proofs, recovered, source_rows)
         complete_ocr_mapped_columns(people, proofs, source_rows, data)
         attach_record_observations(people, proofs, data)
         if field_evidence is not None:
@@ -716,6 +769,15 @@ class LocalModel:
         if self.cuda:
             self.torch.cuda.synchronize()
 
+    def _release_cuda_cache(self):
+        gc.collect()
+        torch_mod = getattr(self, "torch", None)
+        if torch_mod is not None and getattr(self, "cuda", False):
+            clear_workspaces = getattr(getattr(torch_mod, "_C", None), "_cuda_clearCublasWorkspaces", None)
+            if clear_workspaces is not None:
+                clear_workspaces()
+            torch_mod.cuda.empty_cache()
+
     def generate(self, text, image=None, max_new_tokens=None, response_type=None, system_prompt=None):
         progress = getattr(self, "progress", None) or Progress(enabled=False)
         response_type = response_type or (VisualCellPageResponse if self.method in VISION_METHODS else OCRTextPageResponse)
@@ -804,6 +866,7 @@ class LocalModel:
             tile = image.crop((0, top, image.width, bottom)) if self.method in VISION_METHODS else None
             text = VISION_REQUEST
             meta, contexts, profile, column_hint = {}, {}, None, None
+            column_hint_block = ""
             if self.method in VISION_METHODS:
                 from .column_context import geometry, image_boundaries
                 from .vlm_cells import continuation_context
@@ -815,30 +878,47 @@ class LocalModel:
                 column_hint = continuation_context(contexts.get(meta.get("document_id")), profile,
                     document_id=meta.get("document_id"), page_number=meta.get("page_number"))
                 if column_hint:
+                    role_labels = {
+                        "row_ref": "row number",
+                        "first_name": "first name",
+                        "last_name": "last name",
+                        "personnel_number": "user/personnel ID",
+                        "department": "organization/department",
+                        "date": "date",
+                        "signature": "signature",
+                    }
                     prompt_hint = dict(
                         source_page=column_hint["source_page"],
                         physical_columns=[
-                            dict(column=col["column"], fields=col["fields"])
+                            dict(
+                                column=col["column"],
+                                expected_roles=[role_labels.get(field, field) for field in col["fields"]],
+                            )
                             for col in column_hint["physical_columns"]
                         ],
                         physical_column_count=column_hint["physical_column_count"],
                         instruction=(
                             "Continuation page of the same PDF without printed column headings. "
-                            "Extract every visible attendee row (printed or handwritten) into participants. "
-                            "If this page has no printed header row, return null in identity_headers and "
-                            "align each row's identity_cells to physical_columns (keep a combined name in one cell; "
-                            "use \"\" for a visibly empty cell). Never copy values from previous pages."
+                            "Extract every visible attendee row (printed or handwritten) into participants, "
+                            "populating semantic first_name, last_name, personnel_number and department from row content "
+                            "(never put organization/department codes into personnel_number or names into department). "
+                            "If this page has no printed header row, return null in identity_headers "
+                            "(never schema key names or cell values) and align each row's identity_cells to "
+                            "physical_columns (keep a combined name in one cell; use '' for a visibly empty cell). "
+                            "Never copy values from previous pages."
                         ),
                     )
-                    text += "\nDOCUMENT_COLUMN_CONTEXT:\n" + json.dumps(prompt_hint, ensure_ascii=False)
+                    column_hint_block = "\nDOCUMENT_COLUMN_CONTEXT:\n" + json.dumps(prompt_hint, ensure_ascii=False)
+                    text += column_hint_block
             if self.method == "ocr_llm":
                 text = model_input(ocr_data)
             if self.method == "ocr_vlm":
-                from .hybrid import INSTRUCTIONS as OCR_HINT_INSTRUCTIONS
+                from .hybrid import hybrid_prompt
 
                 if not isinstance(ocr_data, dict) or "hints" not in ocr_data:
                     raise Unavailable("ocr_vlm benötigt vorhandene Paddle-OCR-Belege und das Originalbild")
-                text += "\n" + OCR_HINT_INSTRUCTIONS + json.dumps(ocr_data["hints"], ensure_ascii=False, separators=(",", ":"))
+                hint_text, hint_audit = hybrid_prompt(ocr_data["hints"])
+                text += "\n" + hint_text
             name_context = getattr(self, "document_name_order_context", None)
             order_stage = None
             if self.method == "ocr_llm" and ocr_data.get("name_column_hint") is not None and not name_context:
@@ -846,8 +926,10 @@ class LocalModel:
                 order_rows = [r for r in ocr_data["text_rows"] if r.get("selection_hint") == "person_pattern"]
                 order, order_stage = infer_text_order(self, order_rows or ocr_data["text_rows"], ocr_data["name_column_hint"])
                 name_context = order.model_dump()
+            name_context_block = ""
             if name_context:
-                text += "\nDOCUMENT_NAME_ORDER_CONTEXT:\n" + json.dumps(name_context, ensure_ascii=False)
+                name_context_block = "\nDOCUMENT_NAME_ORDER_CONTEXT:\n" + json.dumps(name_context, ensure_ascii=False)
+                text += name_context_block
             record = {
                 "tile": [0, top, image.width, bottom],
                 "parse_status": "not_attempted",
@@ -861,6 +943,8 @@ class LocalModel:
                 record["document_column_context"] = column_hint
             if self.method in ("ocr_llm", "ocr_vlm"):
                 record["text_prompt"] = text
+                if self.method == "ocr_vlm":
+                    record["hybrid_hint_input"] = hint_audit
                 if order_stage:
                     record["name_order_stage"] = order_stage
             self.calls += 1
@@ -876,7 +960,43 @@ class LocalModel:
                 else:
                     response_type = VisualCellPageResponse if self.method in VISION_METHODS else OCRTextPageResponse
                     record.update(prompt_metadata(self.method, text, response_type))
-                    raw, metadata = self.generate(text, tile)
+                    try:
+                        raw, metadata = self.generate(text, tile)
+                    except Exception as exc:
+                        if self.method not in VISION_METHODS or not _is_cuda_oom(exc, getattr(self, "torch", None)):
+                            raise
+                        self._release_cuda_cache()
+                        retry_text, retry_image, strategy = text, tile, None
+                        if self.method == "ocr_vlm" and hint_audit.get("mode") == "full":
+                            from .hybrid import hybrid_prompt
+
+                            compact_hint, compact_audit = hybrid_prompt(ocr_data["hints"], force_compact=True)
+                            retry_text = VISION_REQUEST + column_hint_block + "\n" + compact_hint + name_context_block
+                            record["text_prompt"] = retry_text
+                            record["text_prompt_sha256"] = digest(retry_text)
+                            record["hybrid_hint_input"] = compact_audit
+                            strategy = "compact_hybrid_hints"
+                        elif tile is not None and tile.width * tile.height > 512 * 512:
+                            scaled_size = (max(1, round(tile.width * 0.75)), max(1, round(tile.height * 0.75)))
+                            retry_image = tile.resize(scaled_size, Image.Resampling.LANCZOS)
+                            strategy = "downscale_image_0.75"
+                        else:
+                            raise
+                        progress.log(f"{self.method}: CUDA-Speicher knapp; einmaliger Fallback ({strategy})")
+                        self.calls += 1
+                        record["oom_fallback"] = dict(
+                            triggered=True,
+                            original_error=f"{type(exc).__name__}: {exc}",
+                            strategy=strategy,
+                            succeeded=False,
+                        )
+                        try:
+                            record.update(prompt_metadata(self.method, retry_text, response_type))
+                            raw, metadata = self.generate(retry_text, retry_image)
+                            record["oom_fallback"]["succeeded"] = True
+                        finally:
+                            if retry_image is not tile and retry_image is not None:
+                                retry_image.close()
                 record.update(raw_response=raw, **metadata)
                 if metadata["output_budget_reached"]:
                     record["error_stage"] = "output_budget"

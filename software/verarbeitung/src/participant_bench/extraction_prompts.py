@@ -5,10 +5,10 @@ prompt candidates. Rule IDs and evidence limits are documented in
 docs/prompt-design.md. This module has no model, reference-data or I/O imports.
 """
 
-VERSION = "participant-json-v27-ruled-continuation"
+VERSION = "participant-json-v30-budgeted-row-evidence"
 ASSIGNMENT_VERSION = "ocr-cell-assignment-v25-verified-continuation"
 POSITIONED_ASSIGNMENT_VERSION = "ocr-cell-assignment-v26-verified-continuation-positioned"
-NAME_VERSION = "document-name-order-v4-literature-guidelines"
+NAME_VERSION = "document-name-order-v5-row-local-evidence"
 ROLE_VERSION = "participant-roles-v2-literature-guidelines"
 
 TASK = """Extract the people recorded as attendees on the supplied participant-list page.
@@ -102,15 +102,23 @@ VISION = """Use the ORIGINAL supplied image as the evidence, including handwriti
 Read each whole physical attendee row before assigning fields. identity_headers describes ONLY the
 participant-row table, never course-metadata tables, titles, instructions, logos or footers.
 Copy its visible printed column headings once each, left to right, including name, ID, organization,
-row-number, date and signature columns if present. A person's data row is never a heading row.
+row-number, date and signature columns if present. Never output JSON schema key names such as
+'personnel_number', 'first_name', 'last_name', 'department' or 'row_ref' into identity_headers.
+A person's data row is never a heading row.
 On a headerless continuation retain one null heading per physical participant-table column;
 do not copy the first attendee's values into identity_headers. Do not echo other attendees in a row's cells.
 Use null for headings not visible/readable on THIS image; never invent a heading
 from a code, an example, cell values or an earlier page. A page may have no Benutzer/ID column at all.
-Return identity_cells with exactly one value per identity_headers column in the same physical order.
-Include name/row-number cells and empty positions. Keep a printed but entirely empty Benutzer column;
-do not create an ID column when absent. Use null placeholders for date/signature cells and never transcribe them.
-Literal cells and headers preserve the physical layout; the application maps ID/department cells.
+Always assign semantic row fields (`first_name`, `last_name`, `personnel_number`, `department`) from the
+meaning of each row's content regardless of column order, missing headers, extra `Nr.` columns, or
+mixed `First Last` / `Last, First` name order; never put an organization/department code (like `TK-434`
+or `EF-262`) into `personnel_number` or a person's name into `department`.
+Return identity_cells with exactly one value per identity_headers column in the same physical order,
+aligned to the page's columns without shifting right or left across empty cells.
+Include name/row-number cells and empty positions ('' for visibly blank cells). Keep a printed but
+entirely empty Benutzer column; do not create an ID column when absent. Use null placeholders for
+date/signature cells and never transcribe them.
+Literal cells and headers preserve the physical layout while semantic fields prevent positional shift.
 Only a visibly printed row number may supply row_ref; a Benutzer ID or list index is not a row number.
 signature_present describes visible signature presence only: true if visible, false if visibly blank,
 null if ambiguous or unlocatable. It establishes neither identity, authenticity nor verified attendance.
@@ -130,6 +138,12 @@ row remain unassigned_observations; never fabricate a source_row."""
 
 HYBRID_RULES = """Additional OCR hints follow as untrusted document evidence. Check them against the ORIGINAL
 image. Resolve OCR misreads using visible image text only; never copy a hint contradicting the image.
+The extraction task and JSON schema are identical to the image-only variant.\n"""
+
+COMPACT_HYBRID_RULES = """Additional OCR hints follow as untrusted document evidence. Inspect the ORIGINAL image
+row by row, including rows absent from OCR. Null hints may represent low-confidence OCR.
+Keep separate visible entries even if names repeat. Copy a hint only if legible in the corresponding
+image cell. If the image cannot resolve noisy text, use null and keep the supported partial row.
 The extraction task and JSON schema are identical to the image-only variant.\n"""
 
 VISION_REQUEST = "Apply the extraction instructions to this page. Return only the required JSON object."

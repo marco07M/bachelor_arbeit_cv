@@ -4,6 +4,15 @@ import json
 import re
 
 from .column_headers import field_roles
+from .field_signals import (
+    is_date_token,
+    is_department_code_token,
+    is_personnel_number_token,
+    looks_like_name_not_org,
+    looks_like_org_not_id,
+    looks_like_schema_echo_headers,
+)
+from .name_parts import classify_name_pair, classify_name_token, infer_column_tiebreaker, split_combined_name
 from .schema import TEXT_FIELDS, TextField, VisualCellPageResponse, VisualPageResponse, VisualParticipant
 from .structure_assignment import roles as approximate_header_roles
 
@@ -76,12 +85,18 @@ def participant_header_echo(response):
     row = response.participants[0]
     if len(row.identity_cells) != len(headers) or not row.first_name or not row.last_name:
         return False
-    visible = [(i, title) for i, title in enumerate(headers) if title and title.strip()]
-    if len(visible) < 2 or any(row.identity_cells[i] != title for i, title in visible):
+    visible = [(i, title.strip()) for i, title in enumerate(headers) if isinstance(title, str) and title.strip()]
+    if len(visible) < 2:
         return False
-    # Both semantic name parts must occur literally in one echoed name cell.
-    return any(row.first_name.casefold() in title.casefold() and row.last_name.casefold() in title.casefold()
-               for _, title in visible)
+    if any(((row.identity_cells[i] or "").strip()) != title for i, title in visible):
+        return False
+    first_cf = row.first_name.strip().casefold()
+    last_cf = row.last_name.strip().casefold()
+    joined_visible = " ".join(title for _, title in visible).casefold()
+    return (
+        any(first_cf in title.casefold() and last_cf in title.casefold() for _, title in visible)
+        or (first_cf in joined_visible and last_cf in joined_visible)
+    )
 
 
 def echoed_row_observation(row, mapping, profile, hints):
@@ -115,6 +130,70 @@ def echoed_row_observation(row, mapping, profile, hints):
             candidates.append(dict(id=source["source_row"], native_cells=native))
     return candidates[0] if len(candidates) == 1 else None
 
+def _clean_optional_text(value):
+    if value is None:
+        return None
+    if isinstance(value, str):
+        stripped = " ".join(value.split()).strip()
+        return "" if not stripped else stripped
+    return value
+
+
+def _matches_row_name(value: str | None, row) -> bool:
+    if not isinstance(value, str):
+        return False
+    norm = " ".join(value.split()).strip().casefold()
+    if not norm:
+        return False
+    fn = " ".join((row.first_name or "").split()).strip().casefold()
+    ln = " ".join((row.last_name or "").split()).strip().casefold()
+    candidates = {fn, ln} - {""}
+    if fn and ln:
+        candidates.update({f"{fn} {ln}", f"{ln} {fn}", f"{ln}, {fn}", f"{fn}, {ln}"})
+    return norm in candidates
+
+
+def _inherited_row_shifted(row, columns, name_columns, separate_names, combined_name_cols=()):
+    """Detect column misalignment on a headerless continuation page without trusting formats on printed headers."""
+    id_cols = columns.get("personnel_number", [])
+    dept_cols = columns.get("department", [])
+    mapped_id = row.identity_cells[id_cols[0]] if len(id_cols) == 1 else None
+    mapped_dept = row.identity_cells[dept_cols[0]] if len(dept_cols) == 1 else None
+    if isinstance(mapped_id, str) and (
+        looks_like_org_not_id(mapped_id)
+        or is_date_token(mapped_id)
+        or _matches_row_name(mapped_id, row)
+        or (looks_like_name_not_org(mapped_id) and not is_personnel_number_token(mapped_id))
+    ):
+        return True
+    if separate_names:
+        fn_cell = row.identity_cells[name_columns["first_name"][0]]
+        ln_cell = row.identity_cells[name_columns["last_name"][0]]
+        for name_cell in (fn_cell, ln_cell):
+            if isinstance(name_cell, str) and name_cell.strip() and (
+                looks_like_org_not_id(name_cell)
+                or is_department_code_token(name_cell)
+                or is_personnel_number_token(name_cell)
+                or is_date_token(name_cell)
+            ):
+                return True
+        if row.first_name and row.last_name:
+            fn_empty = fn_cell is None or (isinstance(fn_cell, str) and not fn_cell.strip())
+            ln_empty = ln_cell is None or (isinstance(ln_cell, str) and not ln_cell.strip())
+            if (fn_empty or ln_empty) and isinstance(mapped_dept, str) and _matches_row_name(mapped_dept, row):
+                return True
+    elif len(combined_name_cols) == 1:
+        comb_cell = row.identity_cells[combined_name_cols[0]]
+        if isinstance(comb_cell, str) and comb_cell.strip() and (
+            looks_like_org_not_id(comb_cell)
+            or is_department_code_token(comb_cell)
+            or is_personnel_number_token(comb_cell)
+            or is_date_token(comb_cell)
+        ):
+            return True
+    return False
+
+
 FIELDS = ("personnel_number", "department")
 
 
@@ -147,20 +226,26 @@ def parse_visual_response(raw: str, *, document_context=None, document_id=None,
     # or apparent format of returned values as geometry, nor treat fake headings
     # copied from participants as a headerless page.
     echoed = bool(document_context and participant_header_echo(response))
-    if echoed:
+    schema_echo = bool(looks_like_schema_echo_headers(response.identity_headers))
+    if echoed or schema_echo:
         current = {}
     profile = text_column_geometry(column_geometry,
         current or (document_context or {}).get("mapping", {}),
-        () if echoed or not any(response.identity_headers) else response.identity_headers)
+        () if echoed or schema_echo or not any(response.identity_headers) else response.identity_headers)
     if profile and len(response.identity_headers) < profile["width"]:
         profile = None  # Even the text prefix is truncated. Slot indices are unsafe.
     grid_conflict = bool(column_geometry and column_geometry["width"] != len(response.identity_headers)
                          and profile is None)
     headings = {field: [dict(text=response.identity_headers[i], column=i) for i in sorted(cols)]
                 for field, cols in current.items()}
+    has_header = (
+        not echoed
+        and not schema_echo
+        and any(title is not None and title.strip() for title in response.identity_headers)
+    )
     mapping, snapshot, trace = resolve(current, headings, profile,
         document_context, document_id=document_id, page_number=page_number,
-        has_header=not echoed and any(title is not None and title.strip() for title in response.identity_headers),
+        has_header=has_header,
         column_count=len(response.identity_headers))
     if (trace["status"] in ("detected_on_current_page", "updated_on_current_page")
             and profile and column_geometry["width"] == len(roles)):
@@ -173,6 +258,7 @@ def parse_visual_response(raw: str, *, document_context=None, document_id=None,
         if compatible(snapshot.get("full_geometry"), column_geometry)[0] and trace["column_mapping"]:
             trace["column_mapping"].update({k: v for k, v in snapshot["nontext_columns"].items() if v})
     interpretation = ("current_participant_row_echo" if echoed else
+                      "schema_key_echo" if schema_echo else
                       "reported_headings" if any(response.identity_headers) else "absent")
     trace["header_interpretation"] = interpretation
     if trace["status"] == "inherited_from_previous_page":
@@ -182,24 +268,115 @@ def parse_visual_response(raw: str, *, document_context=None, document_id=None,
     name_columns = {field: [i for i, found in enumerate(roles) if found == {field}]
                     for field in ("first_name", "last_name")}
     separate_names = all(len(cols) == 1 for cols in name_columns.values())
-    participants, warnings, corroboration = [], [], []
+    combined_name_cols = [i for i, found in enumerate(roles) if {"first_name", "last_name"} <= found]
+    comb_tiebreaker = "family_given"
+    if not separate_names and len(combined_name_cols) == 1 and not grid_conflict:
+        cc = combined_name_cols[0]
+        comb_texts = [
+            row.identity_cells[cc]
+            for row in response.participants
+            if len(row.identity_cells) == len(response.identity_headers)
+            and isinstance(row.identity_cells[cc], str)
+            and row.identity_cells[cc].strip()
+        ]
+        if comb_texts:
+            comb_tiebreaker = infer_column_tiebreaker(comb_texts)
+    participants, warnings, corroboration, name_applied_rows = [], [], [], []
+    inherited = trace["status"] == "inherited_from_previous_page"
     for index, row in enumerate(response.participants):
         person = VisualParticipant(row_ref=row.row_ref, first_name=row.first_name, last_name=row.last_name,
                                    person_role=row.person_role, role_evidence=row.role_evidence,
                                    personnel_number=None, department=None,
                                    signature_present=row.signature_present).participant()
         aligned = len(row.identity_cells) == len(response.identity_headers) and not grid_conflict
-        # Separate, explicit or verified inherited name columns outrank semantic
+        row_shifted = bool(
+            inherited
+            and aligned
+            and _inherited_row_shifted(row, columns, name_columns, separate_names, combined_name_cols)
+        )
+        mapped_id = (
+            row.identity_cells[columns["personnel_number"][0]]
+            if aligned and len(columns["personnel_number"]) == 1 and roles[columns["personnel_number"][0]] == {"personnel_number"}
+            else None
+        )
+        shifted_name_in_id = bool(
+            inherited
+            and isinstance(mapped_id, str)
+            and mapped_id.strip()
+            and (
+                _matches_row_name(mapped_id, row)
+                or (looks_like_name_not_org(mapped_id) and not is_personnel_number_token(mapped_id))
+            )
+        )
+        # Separate, explicit or unshifted inherited name columns outrank semantic
         # model fields too. Only this row's literal cells may supply these values.
-        for field, choices in name_columns.items():
-            if aligned and separate_names:
+        preserve_semantic_names = bool(
+            row_shifted and row.first_name and row.first_name.strip() and row.last_name and row.last_name.strip()
+        )
+        if aligned and separate_names and not preserve_semantic_names:
+            for field, choices in name_columns.items():
                 value = row.identity_cells[choices[0]]
                 value = "" if isinstance(value, str) and not value.strip() else value
                 setattr(person, field, TextField(value=value, state=(
                     "uncertain" if value is None else "empty" if value == "" else "read")))
+            name_applied_rows.append(index)
+        elif (aligned and not separate_names and len(combined_name_cols) == 1
+                and (person.first_name.value is None or person.last_name.value is None)):
+            raw_name = mapped_id if shifted_name_in_id else row.identity_cells[combined_name_cols[0]]
+            if isinstance(raw_name, str) and raw_name.strip():
+                split = split_combined_name(raw_name.strip(), default_order=comb_tiebreaker)
+                if split is not None:
+                    fn, ln, _ = split
+                    if person.first_name.value is None:
+                        person.first_name = TextField(value=fn, state="uncertain" if shifted_name_in_id else "read")
+                    if person.last_name.value is None:
+                        person.last_name = TextField(value=ln, state="uncertain" if shifted_name_in_id else "read")
+        if row_shifted:
+            person.review_notes.append("Spaltenversatz auf Folgeseite erkannt; semantische Zuordnung bevorzugt")
+        shifted_org_from_id = (
+            mapped_id.strip()
+            if inherited and isinstance(mapped_id, str) and looks_like_org_not_id(mapped_id)
+            else None
+        )
+        shifted_org_from_name_col = None
+        if inherited and aligned and not separate_names and len(combined_name_cols) == 1:
+            comb_cell = row.identity_cells[combined_name_cols[0]]
+            if isinstance(comb_cell, str) and looks_like_org_not_id(comb_cell):
+                shifted_org_from_name_col = comb_cell.strip()
+        sem_id_raw = _clean_optional_text(getattr(row, "personnel_number", None))
+        shifted_org_from_sem_id = (
+            sem_id_raw
+            if inherited and row_shifted and isinstance(sem_id_raw, str) and looks_like_org_not_id(sem_id_raw)
+            else None
+        )
+        shifted_org = shifted_org_from_id or shifted_org_from_name_col or shifted_org_from_sem_id
+        dept_consumed_as_name = False
+        if shifted_org_from_id and aligned and len(columns["department"]) == 1 and roles[columns["department"][0]] == {"department"}:
+            raw_dept = row.identity_cells[columns["department"][0]]
+            if (
+                (person.first_name.value is None or person.last_name.value is None)
+                and isinstance(raw_dept, str)
+                and raw_dept.strip()
+                and not is_department_code_token(raw_dept)
+                and not is_personnel_number_token(raw_dept)
+                and not is_date_token(raw_dept)
+                and any(c.isalpha() for c in raw_dept)
+            ):
+                existing = (person.first_name.value or person.last_name.value or "").strip()
+                dept_text = raw_dept.strip()
+                if existing and dept_text.casefold() != existing.casefold():
+                    cls = classify_name_pair(existing, dept_text)
+                    fn_val, ln_val = (cls[1], cls[2]) if cls is not None else (existing, dept_text)
+                    person.first_name = TextField(value=fn_val, state="uncertain")
+                    person.last_name = TextField(value=ln_val, state="uncertain")
+                    dept_consumed_as_name = True
+                    person.review_notes.append(
+                        "Spaltenversatz auf Folgeseite erkannt; fehlender Namensbestandteil aus verschobener Spalte ergänzt; manuell prüfen"
+                    )
         for field in FIELDS:
             choices = columns[field]
             reason = None
+            sem_value = _clean_optional_text(getattr(row, field, None))
             if grid_conflict:
                 reason = "Gemessene Tabellenspalten widersprechen den ausgegebenen Spalten; keine Feldzuordnung geraten"
             elif not aligned:
@@ -210,17 +387,89 @@ def parse_visual_response(raw: str, *, document_context=None, document_id=None,
                 value = row.identity_cells[choices[0]]
                 if isinstance(value, str) and not value.strip():
                     value = ""
-                if (field == "department" and isinstance(value, str) and value
-                        and mapping.get("first_name") and mapping.get("first_name") == mapping.get("last_name")
-                        and value.strip().casefold() in {
-                            (row.first_name or "").strip().casefold(),
-                            (row.last_name or "").strip().casefold(),
-                        } - {""}):
-                    reason = "Namensbestandteil bei kombinierter Namensspalte in Organisationsspalte verschoben; nicht als Abteilung übernommen"
-                    setattr(person, field, TextField(value=None, state="uncertain"))
+                if (field == "personnel_number" and inherited and isinstance(value, str)
+                        and (looks_like_org_not_id(value) or shifted_name_in_id or is_date_token(value))):
+                    kind_label = (
+                        "Organisationskürzel" if looks_like_org_not_id(value)
+                        else "Datumsangabe" if is_date_token(value)
+                        else "Namensbestandteil"
+                    )
+                    if (isinstance(sem_value, str) and sem_value and not looks_like_org_not_id(sem_value)
+                            and not is_date_token(sem_value) and not _matches_row_name(sem_value, row)
+                            and is_personnel_number_token(sem_value)):
+                        person.personnel_number = TextField(value=sem_value, state="uncertain")
+                        reason = f"Spaltenversatz auf Folgeseite ({kind_label} in ID-Spalte); semantische ID übernommen"
+                    else:
+                        person.personnel_number = TextField(value=None, state="uncertain")
+                        reason = f"Spaltenversatz auf Folgeseite ({kind_label} in ID-Spalte); Wert nicht als Personalnummer übernommen"
+                elif (field == "department" and inherited and shifted_org
+                        and (dept_consumed_as_name or value is None or value == ""
+                             or (isinstance(value, str) and not is_department_code_token(value)))):
+                    chosen = (
+                        sem_value
+                        if isinstance(sem_value, str) and sem_value and (
+                            is_department_code_token(sem_value)
+                            or sem_value.casefold() == shifted_org.casefold()
+                        )
+                        else shifted_org
+                    )
+                    person.department = TextField(value=chosen, state="uncertain")
+                    reason = "Spaltenversatz auf Folgeseite; verschobenes Organisationskürzel übernommen; manuell prüfen"
+                elif (field == "department" and isinstance(value, str) and value
+                        and (
+                            (mapping.get("first_name") and mapping.get("first_name") == mapping.get("last_name")
+                             and value.strip().casefold() in {
+                                 (row.first_name or "").strip().casefold(),
+                                 (row.last_name or "").strip().casefold(),
+                             } - {""})
+                            or (inherited and (
+                                value.strip().casefold() in {
+                                    (person.first_name.value or "").strip().casefold(),
+                                    (person.last_name.value or "").strip().casefold(),
+                                } - {""}
+                                or (row_shifted and classify_name_token(value.strip().rstrip(",")) in ("given", "family")
+                                    and not is_department_code_token(value))
+                            ))
+                        )):
+                    if isinstance(sem_value, str) and sem_value and not looks_like_name_not_org(sem_value):
+                        person.department = TextField(value=sem_value, state="uncertain")
+                        reason = "Namensbestandteil in Organisationsspalte erkannt; semantische Organisation übernommen"
+                    elif shifted_org:
+                        person.department = TextField(value=shifted_org, state="uncertain")
+                        reason = "Namensbestandteil in Organisationsspalte; verschobenes Organisationskürzel übernommen"
+                    else:
+                        reason = "Namensbestandteil bei kombinierter Namensspalte in Organisationsspalte verschoben; nicht als Abteilung übernommen"
+                        setattr(person, field, TextField(value=None, state="uncertain"))
+                elif (field == "department" and inherited and (value is None or value == "")
+                        and (shifted_org or (isinstance(sem_value, str) and sem_value and not looks_like_name_not_org(sem_value)))):
+                    chosen = sem_value if (isinstance(sem_value, str) and sem_value and not looks_like_name_not_org(sem_value)) else shifted_org
+                    person.department = TextField(value=chosen, state="uncertain")
+                    reason = "Verschobenes Organisationsfeld auf Folgeseite semantisch ergänzt; manuell prüfen"
                 else:
                     setattr(person, field, TextField(value=value, state=(
                         "uncertain" if value is None else "empty" if value == "" else "read")))
+            if reason and getattr(person, field).value is None and sem_value is not None and not echoed:
+                if field == "personnel_number":
+                    if sem_value == "":
+                        person.personnel_number = TextField(value="", state="empty")
+                    elif (not looks_like_org_not_id(sem_value) and not is_date_token(sem_value)
+                          and not _matches_row_name(sem_value, row)
+                          and (is_personnel_number_token(sem_value) or not looks_like_name_not_org(sem_value))):
+                        person.personnel_number = TextField(value=sem_value, state="uncertain")
+                        reason = f"{reason}; semantische Modellzuordnung als unsicher übernommen"
+                elif field == "department":
+                    name_pair = {
+                        (person.first_name.value or "").strip().casefold(),
+                        (person.last_name.value or "").strip().casefold(),
+                    } - {""}
+                    if sem_value == "":
+                        person.department = TextField(value="", state="empty")
+                    elif sem_value.casefold() not in name_pair and (
+                        is_department_code_token(sem_value)
+                        or classify_name_token(sem_value.rstrip(",")) not in ("given", "family")
+                    ):
+                        person.department = TextField(value=sem_value, state="uncertain")
+                        reason = f"{reason}; semantische Modellzuordnung als unsicher übernommen"
             if reason:
                 person.review_notes.append(f"{field}: {reason}")
                 warnings.append(dict(output_index=index, field=field, reason=reason))
@@ -257,7 +506,6 @@ def parse_visual_response(raw: str, *, document_context=None, document_id=None,
                                 for field, indices in columns.items()},
                  name_field_columns={field: cols[0] for field, cols in name_columns.items()} if separate_names else {},
                  participant_rows=len(response.participants),
-                 name_mapping_applied_rows=[i for i, row in enumerate(response.participants)
-                     if separate_names and not grid_conflict and len(row.identity_cells) == len(response.identity_headers)],
+                 name_mapping_applied_rows=name_applied_rows,
                  mapping_provenance=trace, column_context=snapshot)
     return participants, response.page_text, warnings, audit

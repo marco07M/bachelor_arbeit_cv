@@ -112,7 +112,7 @@ def header_fields(text):
     patterns = {
         "first_name": r"\bvorname[n]?\b|\bfirst[\s_-]*name\b",
         "last_name": r"\b(?:name|nachname|familienname|surname)\b|\blast[\s_-]*name\b",
-        "personnel_number": r"\b(?:benutzer|personalnummer|personalnr)\b|\buser[\s_-]*id\b",
+        "personnel_number": r"\b(?:benutzer|personalnummer|personalnr|personnel[\s_-]*number)\b|\b(?:user|benutzer)[\s_-]*id\b",
         "department": r"\b(?:kurzzeichen|abteilung|department|organization|organisation)\b",
     }
     found.update(field for field, pattern in patterns.items() if re.search(pattern, text, re.IGNORECASE))
@@ -247,9 +247,14 @@ def ground_response(response, rows, *, trusted_headers=True, source_label="Unlim
         if not predicted.is_participant:
             continue
         source = by_id.get(predicted.source_row)
-        if (source is None or counts[predicted.source_row] != 1
-                or source["row_index"] <= last_header.get(source["table_index"], -1)):
-            notes.append(f"Modellzeile {index}: unbekannte, doppelte oder nicht personenbezogene Quellzeile")
+        if source is None:
+            notes.append(f"Modellzeile {index}: Quell-ID im Modellinput unbekannt")
+            continue
+        if counts[predicted.source_row] != 1:
+            notes.append(f"Modellzeile {index}: mehrere Modellvorschläge für dieselbe Quellzeile")
+            continue
+        if source["row_index"] <= last_header.get(source["table_index"], -1):
+            notes.append(f"Modellzeile {index}: Quellzeile im Tabellenkopf")
             continue
         fields, proofs, warnings, used = {}, {}, [], {}
         cells = source["cells"]
@@ -473,7 +478,8 @@ def assign_pages(pages, method_dir, config, progress, factory, persist=lambda: N
                         [cell.get("ocr_confidence"), cell.get("header_fields", [])] if positioned else [])]
                         for cell in row.get("native_cells", [])]
             if (raw.get("assignment", {}).get("complete") and
-                    raw["assignment"].get("prompt_version") == prompt_version):
+                    raw["assignment"].get("prompt_version") == prompt_version and
+                    (method != "paddle_llm" or raw["assignment"].get("row_recovery_version") == 1)):
                 name_orders.restore(page, raw)
                 continue
             started = time.perf_counter()
@@ -580,6 +586,9 @@ def assign_pages(pages, method_dir, config, progress, factory, persist=lambda: N
                 name_changes = name_orders.prepare_assignment(parsed, rows, page.document_id, page.page_number)
                 if structure and parsed.name_order is None:
                     comma_names(parsed, rows, bands or previous_bands)
+                from .row_recovery import mark_recovered, restore_mapped_rows
+
+                recovered = restore_mapped_rows(parsed, rows, mapping_trace) if method == "paddle_llm" else {}
                 def validator(field, cell, match):
                     if not structure:
                         return True
@@ -596,6 +605,7 @@ def assign_pages(pages, method_dir, config, progress, factory, persist=lambda: N
                 people, proofs, notes = ground_response(parsed, rows, trusted_headers=not structure,
                                                         source_label=method, field_validator=validator,
                                                         require_name=name_hint is not None)
+                mark_recovered(people, proofs, recovered, rows)
                 record["participants_after_literal_grounding"] = [p.model_dump() for p in people]
                 if structure:
                     ground_positions(people, proofs, rows, validation_bands)
@@ -618,6 +628,8 @@ def assign_pages(pages, method_dir, config, progress, factory, persist=lambda: N
                               current_field_bands=bands, previous_field_bands=previous_bands,
                               position_context_origin="headings" if previous_bands else None,
                               continuation_candidates=candidates)
+                if method == "paddle_llm":
+                    record["row_recovery_version"] = 1
                 record["ambiguous_fields"] = ambiguous_fields
                 if not cached:
                     write_json(cache, dict(answer=answer, metadata=metadata))

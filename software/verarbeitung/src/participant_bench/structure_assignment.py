@@ -8,6 +8,8 @@ import re
 from difflib import SequenceMatcher
 from statistics import median
 
+from .field_signals import is_combined_name_value, looks_like_org_not_id
+from .name_parts import classify_name_token
 from .schema import TEXT_FIELDS, Box, TextField
 from .unlimited_assignment import header_fields, source_rows
 
@@ -138,9 +140,24 @@ def complete_observed_cells(people, proofs, rows, mapping_trace):
             cell = candidates[0]
             if cell["bbox"]["x0"] < left - .006 or cell["bbox"]["x1"] > right + .006:
                 continue
-            # A masked identifier is not a readable identifier; its OCR observation stays in the ledger.
-            if field == "personnel_number" and re.search(r"[*█■]{2,}|[xX]{3,}", cell["text"]):
+            # A masked identifier or shifted org code is not a readable identifier; its OCR observation stays in the ledger.
+            if field == "personnel_number" and (
+                re.search(r"[*█■]{2,}|[xX]{3,}", cell["text"])
+                or looks_like_org_not_id(cell["text"])
+            ):
                 continue
+            if field == "department":
+                name_vals = {
+                    (person.first_name.value or "").strip().casefold(),
+                    (person.last_name.value or "").strip().casefold(),
+                } - {""}
+                cleaned_dept = cell["text"].strip()
+                if (
+                    cleaned_dept.casefold() in name_vals
+                    or classify_name_token(cleaned_dept.rstrip(",")) in ("given", "family")
+                    or is_combined_name_value(cleaned_dept)
+                ):
+                    continue
             prior = getattr(person, field).model_dump()
             setattr(person, field, TextField(value=cell["text"], state="uncertain", bbox=Box.model_validate(cell["bbox"])))
             item = dict(text=cell["text"], bbox=cell["bbox"], native_ref=cell.get("native_ref"),
@@ -226,16 +243,20 @@ def roles(text, organization_aliases=()):
         if key := re.sub(r"\W", "", text.casefold()):
             if key == "signatur":
                 found.add("signature")
+    date_keys = {"datum", "date", "geburtstag", "geburtsdatum", "gebdatum", "gebdat", "dateofbirth", "birthdate", "dob"}
     key = re.sub(r"\W", "", text.casefold())
     if not found and 6 <= len(key) <= 18 and len(text.split()) == 1:
         aliases = {"benutzername": {"first_name", "last_name"}, "kurzzeichen": {"department"},
-                   "personalnummer": {"personnel_number"}, "unterschrift": {"signature"}}
+                   "personalnummer": {"personnel_number"}, "unterschrift": {"signature"},
+                   "geburtstag": {"date"}, "geburtsdatum": {"date"}}
         matches = [fields for alias, fields in aliases.items()
                    if SequenceMatcher(None, key, alias).ratio() >= 0.84]
         if len(matches) == 1:
             found = matches[0]
-    if key in ("datum", "date", "unterschrift", "signature"):
-        found = {"signature" if key in ("unterschrift", "signature") else "date"}
+    if key in ("unterschrift", "signature"):
+        found = {"signature"}
+    elif key in date_keys:
+        found = {"date"}
     return found
 
 

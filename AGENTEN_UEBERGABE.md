@@ -1,12 +1,89 @@
 # Projektstand und Übergabe für folgende Agenten
 
-Zuletzt aktualisiert: **2026-11-18** (Europe/Berlin).
+Zuletzt aktualisiert: **2026-11-23** (Europe/Berlin).
 
 Diese Datei auf Wunsch des Nutzers bei Änderungen fortschreiben. Einstieg und
 Pflegepflicht stehen in [AGENTS.md](AGENTS.md). Sie ist die zentrale Übergabe,
 auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
 
 ## Aktueller Stand
+
+### Dokumentweite User-ID-Prüfung, VLM-Folgeseiten-Shift, Datums-Header, OOM-Fallback, OCR-Rules & API-Fix (23.11.)
+
+- **Auftrag:** Umsetzung der identifizierten Qualitäts-, Stabilitäts- und Baseline-Verbesserungen mit expliziter Differenzierung doppelter `user_id`-Werte innerhalb eines Dokuments (zulässiger Doppeleintrag derselben Person bei z. B. maschinenschriftlichem + handschriftlichem Eintrag vs. Konflikt bei unterschiedlichen Personen).
+- **Implementiert und aktiv (ohne Prompt-/Metrikänderungen):**
+  - **Dokumentweite User-ID-Prüfung (`field_signals.py`, `document_names.py`, `runner.py`, `duplicate_review.py`, `metrics.py`, `error_report.py`):** `flag_document_user_id_duplicates` prüft numerische IDs ($\ge 4$ Ziffern) pro `document_id`. Übereinstimmende Namensangaben + kompatible/fehlende Organisation bleiben als `same_person_double_entry` (`personnel_number.state` unverändert, Hinweis in `review_notes`); abweichende Organisation setzt `department.state = "uncertain"`; unterschiedliche Personen mit derselben ID (`conflicting_duplicate_user_id`) setzen `personnel_number.state = "uncertain"` unter Erhalt des Originalwerts und `status = "partial"`. Eingebunden in `DocumentNameOrders.finalize` sowie im `runner.py` auch für `docling` und `ocr_rules`. `duplicate_review`, `course_metrics` und `extraction_errors.html` unterscheiden `possible_duplicate` und `conflicting_user_id` ohne Änderung von Zählern oder Ausschlussregeln bei unpaaren Leer-Signaturzeilen.
+  - **VLM-Folgeseiten-Shift (`vlm_cells.py`):** `_matches_row_name`, erweitertes `_inherited_row_shifted` und `parse_visual_response` verhindern auf headerlosen Folgeseiten die Übernahme ganzer Namen in `personnel_number` und retten verschobene Organisationskürzel aus der kombinierten Namenszelle oder semantischen `personnel_number` nach `department` (`uncertain`). Explizite aktuelle Spaltenüberschriften bleiben unberührt.
+  - **Geburtsdatum-/Datums-Header (`column_headers.py`, `structure_assignment.py`):** Erkennen von `Geburtstag`/`Geburtsdatum`/`DOB`-Varianten als `date` zur sauberen Abgrenzung gegen Namensspalten.
+  - **`ocr_rules`-Baseline (`rules.py`, `configs/benchmark.yaml`, `configs/local.yaml`, `runner.py`):** Zeilenclustering und längste Treffer in `find_headers`, ergänzende Rollen-/Fuzzy-Erkennung in `_fuzzy_or_role_headers`, Unterstützung kombinierter `full_name`-Spalten (`infer_column_tiebreaker`/`split_combined_name`), `date`-Spaltenabgrenzung und Geometrie-Vererbung auf kompatible Folgeseiten über `extract_rules_with_context`.
+  - **CUDA-OOM-Fallback (`hybrid.py`, `models.py`):** Einmaliger automatischer Retry bei CUDA-OOM in `LocalModel.extract` für `VISION_METHODS` (bei `ocr_vlm` zunächst `force_compact=True` mit `compact_rows_oom_fallback`, sonst `0,75x`-Bildskalierung) inkl. `oom_fallback`-Audit.
+  - **Optionales zweistufiges Crop-Nachlesen (`config.py`, `crop_reread.py`, `runner.py`):** Neues Modul für höherauflösendes Nachlesen lokalisierter `uncertain`-Zellen (`ModelConfig.reread_uncertain_crops: bool = False`, standardmäßig **deaktiviert**).
+  - **API-Schema-Fix (`software/api_firmen_pc/src/participant_api/models.py`):** `APIModel.generate()` nutzt nun `self.method in VISION_METHODS`, sodass auch `ocr_vlm` `VisualCellPageResponse` verwendet.
+- **Getestet:**
+  - **1.128 lokale Pytest-Tests bestanden (139,90 s)** inkl. 6 neuer Regressionen in [`software/tests/test_improvements_20261123.py`](software/tests/test_improvements_20261123.py).
+  - **52 API-Pytest-Tests bestanden (18,33 s, `BypassSandbox: true`, externes `--basetemp`)** inkl. neuer Regression in [`software/api_firmen_pc/tests/test_api_models.py`](software/api_firmen_pc/tests/test_api_models.py); Hinweis: im Standard-Sandbox-Netzwerk schlug der Loopback-Testserver mit HTTP 400 fehl.
+  - **`ruff check` fehlerfrei** (`All checks passed!`) und **`git diff --check` ohne Befund**.
+- **Anhand von Referenzdaten (Offline-Replay auf eingefrorenem 5-PDF-Lauf `20261123T082851Z-489c2a75`, $R = 296$ Felder, Basis `20261123T095145Z-bb627a0f`) nachgewiesen:**
+  - `vlm`: exakte Felder $180 \to \mathbf{183}$, falsche $73 \to \mathbf{70}$, fehlende $43 \to 43$; `id_review`: $7\times$ `conflicting_duplicate_user_id`, $2\times$ `same_person_double_entry` (mit unverändertem ID-Status `read`).
+  - `ocr_vlm`: exakte Felder $177 \to \mathbf{178}$, falsche $77 \to \mathbf{68}$, fehlende $42 \to 50$ (Entfernung fälschlich als ID übernommener Namen auf Folgeseite 2).
+  - `ocr_rules`: exakte Felder $0 \to \mathbf{84}$ ($68/74$ zugeordnete Personen, $105$ falsche, $107$ fehlende, $184$ zusätzliche Felder aus unveränderten Tesseract-Daten ohne Tabellen-Body-Filter).
+- **Offen:**
+  - Live-GPU-Lauf über alle 10 Entwicklungs-PDFs mit den heutigen Korrekturen (inkl. optionaler Evaluation von `reread_uncertain_crops: true`).
+  - Unabhängige Dokumentverfügbarkeits-, Seiten-, Schriftart- und Zweitannotation sowie ungesehener Auswahlpilot ($30\text{--}50$ Listen) und Prozesskostenerhebung für die beiden `\TODO`-Blöcke in `bachelorarbeit/chapters/05_ergebnisse.tex`.
+  - Visuelle Browserabnahme der HTML-Berichte; Git-Commit der aktuellen Arbeitsänderungen.
+
+### Teilnehmerzeilen, Feldformate und mögliche Doppeleinträge (23.11.)
+
+- Implementiert für die vier lokalen Modellverfahren: Prüfung der Originalfeldwerte,
+  kompakte Paddle-Hinweise für den Bildprompt, zeilengebundene Namensbelege sowie
+  evidenzbasierte Ergänzungen in den OCR-Verfahren. Neue lokale Vergleiche
+  aktivieren den numerischen Q-Präfix im Testframework. Die Fehleranalyse zeigt
+  Quellzeilen, Originalwerte, Vergleichs-IDs und dokumentlokale Duplikathinweise.
+- Ausgangspunkt ist der 10-PDF-Bericht `20261120T185016Z-1a759bc9`. Zwei
+  OCR-VLM-Seiten scheiterten bei der Generierung an CUDA-Speichermangel.
+  Beide sind im neuen GPU-Lauf `20261123T080131Z-58ebea20` gültig. Aktiv ist
+  v30 mit vollständigen Hinweisen bis 8.192 Bytes. Im Referenzvergleich steigen
+  die exakten Felder bei Paddle von 370 auf 400 und bei OCR-VLM von 404 auf 424
+  von je 620. 1.122 lokale Tests und 51 API-Tests bestanden. Der [Ergebnisnachweis](software/docs/teilnehmerpruefung.md)
+  erläutert Replay, GPU-Teilläufe und den Unterschied zwischen Paarung und Identitätstreffer.
+
+### Flexible Feld- und Namenseinsortierung statt starrer Positions- und Nachbearbeitungsregeln (20.11., abgeschlossen und verifiziert)
+
+- Auftrag: Ursache des systematischen Spalten- und Namensversatzes (u. a. fehlender Vorname, `Nachname` in `Vorname`, `Organisation` in `User ID`, `Vorname` in `Organisation`) über Code und Benchmark-Artefakte identifizieren und durch flexible, inhalts- und kontextbewusste Zuordnung über alle Hauptverfahren (`ocr_llm`, `paddle_llm`, `docling`, `vlm`, `ocr_vlm`) ersetzen.
+- Implementiert und getestet:
+  - Neues gemeinsames Signalmodul [`field_signals.py`](software/verarbeitung/src/participant_bench/field_signals.py) (Token-, Datums-, Zeilennummern-, Personalnummern-, Organisationskürzel- und Schema-Echo-Erkennung sowie Spaltensignal-Scoring) plus erweiterte Header-Normalisierung (`NFKD`/Diakritika und zusätzliche ID-Rollen in [`column_headers.py`](software/verarbeitung/src/participant_bench/column_headers.py) / [`unlimited_assignment.py`](software/verarbeitung/src/participant_bench/unlimited_assignment.py)) und ergänzte Vor-/Nachnamensbelege in [`name_parts.py`](software/verarbeitung/src/participant_bench/name_parts.py).
+  - [`schema.py`](software/verarbeitung/src/participant_bench/schema.py) (`VisualCellParticipant` um optionale semantische Felder `personnel_number` und `department` ergänzt), [`extraction_prompts.py`](software/verarbeitung/src/participant_bench/extraction_prompts.py) (`VERSION = "participant-json-v28-flexible-semantic-cells"`, semantische Zuordnung ohne Positions-/Namensreihenfolgezwang, Verbot von Schema-Key-Echos in `identity_headers`) sowie [`models.py`](software/verarbeitung/src/participant_bench/models.py) (menschenlesbare `expected_roles` in `DOCUMENT_COLUMN_CONTEXT`, Evidenzprüfung über `text_rows`/Zellen, Schutz vor Organisationskürzeln als `personnel_number` auf geerbten Folgeseiten).
+  - [`vlm_cells.py`](software/verarbeitung/src/participant_bench/vlm_cells.py) (`schema_key_echo`-Erkennung, erweiterte `participant_header_echo`-Prüfung inkl. Leerstring/`None`-Abgleich und getrennter Namenszellen, Extraktion kombinierter Namenszellen aus `identity_cells`, Folgeseiten-Versatzschutz `_inherited_row_shifted` ohne Überschreibung expliziter aktueller Spaltenüberschriften, Fallback auf optionale semantische Felder als `uncertain`).
+  - [`document_names.py`](software/verarbeitung/src/participant_bench/document_names.py) & [`structure_assignment.py`](software/verarbeitung/src/participant_bench/structure_assignment.py) (Schutz vor blindem Vertauschen kommaloser Zeilen auf Basis von Komma-Mehrheiten/Standardvorgaben auf mehrzeiligen Seiten; verschobene Schema-Echo-Zeilen von `verified_separate_name_columns` ausgeschlossen; Schutz von `complete_observed_cells` gegen Organisationscodes in `personnel_number` und Namen in `department`).
+  - Deterministischer `docling`-Pfad ohne LLM in [`structured_mapping.py`](software/verarbeitung/src/participant_bench/structured_mapping.py) (`infer_headerless_columns_by_evidence` mit Spaltensignal-Scoring für beliebige Spaltenreihenfolgen, nicht benachbarte Namensspalten, expliziten Ausschluss von `Nr.`- und `Datum`-Spalten und eindeutige `uncertain`-Organisationsspalten; Abwärtskompatibilitäts-Wrapper `partial_identity_fallback`) sowie Stage-1-Folgeseiten-Schutz in `structured_mapping.py` und [`table_mapping.py`](software/verarbeitung/src/participant_bench/table_mapping.py).
+  - Neue Regressionstestsuite [`software/tests/test_flexible_field_assignment.py`](software/tests/test_flexible_field_assignment.py) (6 umfangreiche Regressionstests).
+- Getestet:
+  - **1.109 lokale Pytest-Tests bestanden (215,11 s)** nach Aktualisierung der Promptversions-Assertion in `test_field_pipeline_trace.py:371`; **51 API-Tests bestanden (16,19 s)**; `ruff check` fehlerfrei; `software/api_firmen_pc/` vollständig unverändert.
+- Anhand von Referenzdaten nachgewiesen:
+  - Reproduzierbares Replay eingefrorener Antworten des 10-Dokumente-Laufs `software/runs/20261118T135848Z-6d63ef6c` gegen den Basisbericht `software/testframework/ergebnisse/20261118T161201Z-b25fd46d` ($R = 620$ Felder): `vlm` $R_{\mathrm{exact}}$ $66{,}77\,\% \to \mathbf{72{,}90\,\%}$ ($414 \to 452$, `name_swapped` $8 \to 2$, unscharfe `id==org`/`org==name`-Versätze $8 \to 0$ bzw. $7 \to 0$); `ocr_vlm` $R_{\mathrm{exact}}$ $56{,}13\,\% \to \mathbf{64{,}19\,\%}$ ($348 \to 398$, `name_swapped` $10 \to 2$, unscharfe `id==org` $8 \to 0$); `ocr_llm` $R_{\mathrm{exact}}$ $57{,}58\,\% \to \mathbf{59{,}68\,\%}$ ($357 \to 370$, technische Erfolgsrate $0{,}95 \to 1{,}00$ durch Behebung des Evidenzfehlers auf Folgeseite 2 eines Dokuments); `paddle_llm` unverändert $65{,}16\,\%$ ($404$, $0$ Regressionen). Deterministisches `docling`-Replay auf `20261118T122048Z-a161ca63`: $2/2$ Seiten, $18/18$ Einträge regressionsfrei.
+  - Gezielter Live-GPU-Lauf (`20261120T110139Z-6c04f932` auf RTX 4090 mit Qwen3-VL-8B-Instruct im aktuellen `v28`-Schema auf `140829.pdf`, $R=72$): $4/4$ Seiten `parse_status=valid`; `vlm` $36/72$ exakt ($50{,}00\,\%$ vs. $33/72$ Basis), `ocr_vlm` $41/72$ exakt ($56{,}94\,\%$, $0$ fehlend); `id_is_org=0`, `org_is_name=0` bei beiden Verfahren.
+- Offen:
+  - Gesamtlauf über alle 10 Referenz-PDFs mit neuem `v28`-VLM-Prompt/-Schema steht noch aus (im Replay wurden eingefrorene `v27`-Modellantworten nachverarbeitet; der Live-GPU-Nachweis mit `v28` erfolgte stichprobenartig auf `140829.pdf`).
+
+### Vergleichbare Qwen3-8B-Profile für Text und Bild (20.11.)
+
+- Implementiert und als Standard der lokalen CMD-Starter eingerichtet:
+  `benchmark-8b.yaml` sowie `benchmark-four-8b.yaml` und
+  `benchmark-five-8b.yaml`. `ocr_llm` und `paddle_llm` verwenden Qwen3-8B
+  mit deaktiviertem Thinking-Modus. `vlm` und `ocr_vlm` verwenden Qwen3-VL-8B-Instruct.
+  Beide Sprachdecoder laufen mit LLM.int8, CUDA, SDPA mit wiederholten KV-Köpfen
+  und Greedy-Decoding. Die Checkpoints unterscheiden sich in Training und
+  Eingabemodalität. Das frühere 4B-Text-/8B-Bildprofil und das feste
+  4B-Hauptprofil sind explizit wählbar.
+- Geprüft: 1.103 lokale Pytest-Tests sowie beide CMD-Eingabeprüfungen erfolgreich.
+  Im GPU-Lauf `20261120T101630Z-b292ab84` haben alle vier Modellverfahren beide
+  Seiten derselben PDF mit gültigen Antworten verarbeitet. Qwen3-8B belegt
+  8,79 GiB und Qwen3-VL-8B-Instruct 9,86 GiB Modellspeicher auf CUDA.
+- Anhand von Referenzdaten gemessen: Vergleichsreport
+  `software/testframework/ergebnisse/20261120T103938Z-0ba0b9a2/report.html`.
+  Je 72 bewertbare Referenzfelder, davon exakt 39 bei `ocr_llm`, 44 bei
+  `paddle_llm`, 36 bei `vlm` und 35 bei `ocr_vlm`. Die Stichprobe umfasst
+  eine PDF und dient der Funktionsprüfung.
 
 ### Dokumentweite Spaltenzuordnung auf PDF-Folgeseiten (18.11., abgeschlossen und verifiziert)
 
@@ -3835,3 +3912,132 @@ auf die dort datierten Stände.
   - Einen vollständigen 10-Dokumente-GPU-Neuextraktionslauf über `start_testframework_5.cmd`
     (wahlweise mit 4B- oder 8B-VLM-Profil) starten, damit sämtliche Folgeseiten
     auch in den gespeicherten Rohantworten den neuen VLM-Fortsetzungsprompt nutzen.
+
+### 20.11.2026 · Qwen3-8B für lokale Textverfahren
+
+- Auftrag: Das lokale LLM für einen Vergleich mit dem vorhandenen 8B-VLM in
+  derselben Modellfamilie und Größenklasse konfigurieren.
+- Geänderte Dateien: `software/configs/benchmark-8b.yaml`,
+  `benchmark-four-8b.yaml`, `benchmark-five-8b.yaml`,
+  `software/testframework/config.yaml`, `software/start_testframework_4.cmd`,
+  `software/start_testframework_5.cmd`, `software/tests/test_gpu_loading.py`,
+  `software/README.md`, `software/testframework/README.md` und
+  `software/docs/gpu-inference.md`.
+- Zweck: Vorhandene, fest versionierte Qwen3-8B-Gewichte für beide lokalen
+  Textverfahren aktivieren. Bildcheckpoint und Inferenzparameter der
+  Bildverfahren stammen aus dem bestehenden 8B-VLM-Profil. Aufruf,
+  Inferenzparameter und Grenzen des Modellvergleichs sind dokumentiert.
+- Prüfungen: 77 gezielte Tests, anschließend alle 1.103 lokalen Pytest-Tests
+  (152,37 s), Ruff, `git diff --check` sowie die beiden CMD-Aufrufe mit
+  `--pruefen` erfolgreich.
+  Der GPU-Vergleich mit `--documents 1 --sample-seed 42` und den vier
+  Modellverfahren wurde in 1.387,7 s abgeschlossen. Die Laufidentität bestätigt
+  beide Modellrevisionen und denselben Textcheckpoint für OCR- und
+  Paddle-Zuordnung. Der HTML-Vergleich enthält alle vier Verfahren.
+- Nächster Schritt für eine breitere Qualitätsaussage: das 8B-Profil mit
+  `start_testframework_5.cmd --all-documents` auf demselben PDF-Bestand wie
+  das frühere 4B-Text-/8B-Bildprofil auswerten.
+
+### 20.11.2026 · Flexible Feld- und Namenseinsortierung (Ursachenbehebung systematischer Spaltenversätze)
+
+- Auftrag: Ursachenanalyse des wiederkehrenden Fehlzuordnungsmusters (Vorname fehlt / landet in Organisation, Nachname in Vorname, Organisation in User ID) anhand von Code und lokalen Ergebnisartefakten sowie Umbau von starren Positions-/Nachbearbeitungsregeln auf flexible, inhalts- und kontextbewusste Feld- und Namenszuordnung.
+- Geänderte / neue Dateien:
+  - `software/verarbeitung/src/participant_bench/field_signals.py` (neu)
+  - `software/verarbeitung/src/participant_bench/column_headers.py`
+  - `software/verarbeitung/src/participant_bench/unlimited_assignment.py`
+  - `software/verarbeitung/src/participant_bench/name_parts.py`
+  - `software/verarbeitung/src/participant_bench/schema.py`
+  - `software/verarbeitung/src/participant_bench/extraction_prompts.py`
+  - `software/verarbeitung/src/participant_bench/models.py`
+  - `software/verarbeitung/src/participant_bench/vlm_cells.py`
+  - `software/verarbeitung/src/participant_bench/structure_assignment.py`
+  - `software/verarbeitung/src/participant_bench/document_names.py`
+  - `software/verarbeitung/src/participant_bench/structured_mapping.py`
+  - `software/verarbeitung/src/participant_bench/table_mapping.py`
+  - `software/tests/test_flexible_field_assignment.py` (neu)
+  - `software/tests/test_field_pipeline_trace.py`
+- Zweck:
+  - Behebung von sechs in `20261118T135848Z-6d63ef6c` / `20261118T161201Z-b25fd46d` nachgewiesenen Ursachen: (1) Links-/Spaltenversatz in `identity_cells` auf geerbten VLM-/OCR-VLM-Folgeseiten bei leerer ID-Spalte inkl. Überschreiben semantischer Felder durch starre Zellenindizes; (2) Schema-Key-Echos in `identity_headers` auf Folgeseiten; (3) verworfene kombinierte Namenszellen bei `first_name=None`/`last_name=None`; (4) diakritika-sensitive Header-Normalisierung und Leerstring/`None`- bzw. getrennte Namensechos in `participant_header_echo`; (5) blindes Tauschen kommaloser Namenspaare auf mehrzeiligen Seiten durch Komma-Evidenz in `DocumentNameOrders`; (6) `check_ocr_evidence`-Abbruch bei über `table_line_groups` zusammengezogenen OCR-Zellen in `ocr_llm` sowie starre `col_b = col_a + 1`-Annahme im headerlosen `docling`-Fallback.
+  - Einführung flexibler semantischer Felder in `VisualCellParticipant` (`v28`), geschützter Folgeseiten-Recovery ohne Verfälschung expliziter aktueller Spaltenüberschriften und evidenzbasierter Spaltenbewertung (`infer_headerless_columns_by_evidence`) für `docling` ohne zusätzliches LLM.
+- Ausgeführte Prüfungen und Ergebnisse:
+  - `.\software\.venv\Scripts\python.exe -m pytest -q software/tests` -> **1.109 passed in 215,11 s**.
+  - `.\software\.venv\Scripts\python.exe -m pytest -q software/tests/test_field_pipeline_trace.py software/tests/test_flexible_field_assignment.py` -> **37 passed in 4,46 s**.
+  - API-Tests aus `software/api_firmen_pc` (`PYTHONPATH=src`, `$env:NO_PROXY='127.0.0.1,localhost'`, `--basetemp C:\Users\TechLAB_NB_2\AppData\Local\Temp\agy_api_pytest`) -> **51 passed in 16,19 s**.
+  - `.\software\.venv\Scripts\ruff.exe check software/verarbeitung/src/participant_bench/ software/tests/` -> **All checks passed!**; `git status --short software/api_firmen_pc/` leer (unberührt).
+  - Reproduzierbare Evaluation per Replay eingefrorener Antworten (`20261118T135848Z-6d63ef6c` gegen `20261118T161201Z-b25fd46d`, $R=620$): Verbesserungen bei `vlm` ($R_{\mathrm{exact}}$ $66{,}77\,\% \to 72{,}90\,\%$, `id_is_org_fuzzy` $8 \to 0$, `org_is_name_fuzzy` $7 \to 0$), `ocr_vlm` ($56{,}13\,\% \to 64{,}19\,\%$, `id_is_org_fuzzy` $8 \to 0$), `ocr_llm` ($57{,}58\,\% \to 59{,}68\,\%$, $100\,\%$ Seiten-Erfolg) und null Regressionen bei `paddle_llm` ($65{,}16\,\%$) sowie `docling` (`20261118T122048Z-a161ca63`: $18/18$).
+  - Live-GPU-Check auf `140829.pdf` (`20261120T110139Z-6c04f932`, `vlm` und `ocr_vlm` mit Qwen3-VL-8B-Instruct und `v28`): $4/4$ Seiten `valid`, `vlm` $36/72$ exakt, `ocr_vlm` $41/72$ exakt, `id_is_org=0`, `org_is_name=0` (Ausgabeverzeichnisse isoliert in Scratch).
+- Offene Punkte / nächster sinnvoller Schritt:
+  - Vollständiger Benchmark-Lauf (`software/start_testframework_5.cmd --all-documents`) über alle Referenz-PDFs, um die End-to-End-Auswirkung des `v28`-Prompts/Schemas auch auf allen übrigen PDFs zu messen.
+
+### 23.11.2026 · Teilnehmerzeilen, formatplausible Felder und Duplikatprüfung
+
+- Auftrag: Ursachen ausgelassener und unplausibler Teilnehmer untersuchen,
+  Namensaufteilung und ID-Vergleich verbessern, mögliche Doppeleinträge und
+  Beleglage im HTML zeigen. Lokale Ressourcen und historische Referenzen schützen.
+- Betroffene Extraktionsdateien unter `software/verarbeitung/src/participant_bench/`:
+  `row_recovery.py`, `field_signals.py`, `identifiers.py`, `document_names.py`,
+  `unlimited_assignment.py`, `hybrid.py`, `extraction_prompts.py` und `models.py`.
+  Ursprüngliche Werte, Modellantworten, OCR- und Positionsbelege bleiben lesbar.
+  Fehlende Namensbestandteile werden aus eindeutigen Zellen derselben Zeile
+  zugeordnet. Ergänzte Zeilen brauchen eigene Namens- und ID-Evidenz im
+  Tabellenkörper. Unklare Beobachtungen und Formatabweichungen bleiben prüfbar.
+- Auswertung unter `roster_benchmark/`: `duplicate_review.py`, `metrics.py`,
+  `field_assessment.py`, `matching.py`, `config.py`, `evaluation.py`, `error_report.py`,
+  `assignment_report.py`, `detail_report.py`, `report.py`, `scientific.py`.
+  Die physische Zeilentrennung und ein möglicher gemeinsamer Referenzanker werden
+  getrennt von der tatsächlichen Eins-zu-eins-Zuordnung gezeigt.
+- Aktiv: `participant-json-v30-budgeted-row-evidence` und
+  `matching.strip_numeric_q_prefix` in `software/testframework/config.yaml` und
+  `software/api_firmen_pc/testframework/config.yaml`. Der eine API-Konfigurationseintrag
+  erhält die getestete Vergleichsparität. Alte Vergleichssnapshots ohne Schalter
+  behalten ihre bisherige ID-Regel. Dokumentiert in `software/testframework/README.md`
+  und `software/docs/teilnehmerpruefung.md`.
+- Tests unter `software/tests/`: `test_participant_row_review.py` neu,
+  `test_handwriting_retention.py` und `test_field_pipeline_trace.py` aktualisiert.
+  Final 1.122 lokale Pytests (130,16 s), 51 API-Pytests (12,25 s), Ruff und
+  Diff-Check erfolgreich. Der erste lange Windows-Basetemp erzeugte Pfadfehler,
+  der Volltest mit kurzem Basetemp bestand. Keine externen Modellaufrufe.
+- Referenznachweis: Basisbericht `20261120T185016Z-1a759bc9`, neue Ergebnisse
+  unter `software/data/row-review-20261123/`. `replay-final` verarbeitet gespeicherte
+  Antworten. `budget-final/comparison` enthält den rekonstruierten Vergleich mit
+  zwei zusätzlichen erfolgreichen GPU-Antworten. `verify_budget.py` prüft alle
+  20 OCR-VLM-Eingaben gegen die verwendeten Bild-, Systemprompt-, Textprompt- und
+  Schemahashes sowie die finalen Textwerte. `budget-verification.json` und
+  `replay-final/integrity.json` enthalten die Nachweise. 2.718 Dateien aus
+  Quelllauf, Basisbericht und Referenz hashgleich. Links in Bericht, Fehleranalyse
+  und Detailansicht geprüft.
+- Gemessen: Paddle 86 → 96 strenge Identitätstreffer von 155, 370/126/124 →
+  400/113/107 exakte/falsche/fehlende Felder. OCR-VLM 135 → 151 Best-Fit-Paarungen,
+  weiterhin 96 strenge Identitätstreffer, 404/110/106 → 424/122/74 Felder.
+  Bei OCR-LLM und VLM bleiben die Feldsummen gleich. Formatabweichungen im
+  Zustand `read` über alle Verfahren 73 → 0. Ein VLM-Duplikatverdacht mit
+  Konflikt zwischen Merkmalen und Best-Fit-Paarung; physische Doppelung ungeprüft.
+- GPU: Zwei frühere OOM-Seiten in `20261123T080131Z-58ebea20` mit zwei
+  Extraktionsaufrufen und 11,31 GiB PyTorch-Spitze verarbeitet. Allgemeine
+  Kompaktierung in `20261123T081139Z-91c0f3b9` auf einer anderen PDF lieferte
+  47 statt 54 exakte Felder. Deshalb nur große native Paddle-Hinweise kürzen.
+  Die 18 übrigen Seiten verwenden wieder identische vollständige Prompts.
+- Grenze und nächster Schritt: Es gibt keine neu gemessene Gesamtlaufzeit über
+  alle zehn PDFs. Die Bytegrenze auf unabhängigen Listen und abweichenden
+  Layouts prüfen. Die vier noch ungepaarten OCR-VLM-Referenzpersonen und den
+  Duplikatverdacht anhand der Originalzeilen lokalisieren, bevor daraus eine
+  tatsächliche Auslassung oder doppelte Eintragung abgeleitet wird.
+
+### 2026-11-23 – Dokumentweite User-ID-Prüfung, Folgeseiten-Fix, OOM-Fallback, OCR-Rules & API-Schema
+
+- Auftrag: Umsetzung der empfohlenen Qualitäts-, Stabilitäts- und Baseline-Verbesserungen inkl. expliziter Regel, dass doppelte `user_id`-Werte innerhalb eines Dokuments bei übereinstimmender Person (z. B. maschinenschriftlicher + handschriftlicher Eintrag) zulässig bleiben, bei verschiedenen Personen jedoch als Konflikt markiert werden.
+- Geänderte / neue Dateien:
+  - Extraktion/Konfiguration: `software/verarbeitung/src/participant_bench/field_signals.py` (`same_person_names`, `flag_document_user_id_duplicates`), `document_names.py` (Integration in `finalize`), `vlm_cells.py` (`_matches_row_name`, `_inherited_row_shifted`, `parse_visual_response`), `column_headers.py` & `structure_assignment.py` (Geburtsdatum-Header als `date`), `rules.py` (`find_headers`, `_fuzzy_or_role_headers`, `_layout_with_context`, `extract_rules_with_context`), `hybrid.py` (`force_compact`), `models.py` (`_is_cuda_oom`, `_release_cuda_cache`, Retry in `LocalModel.extract`), `config.py` (`ModelConfig.reread_uncertain_crops: bool = False`), `crop_reread.py` (neu), `runner.py` (`rules_layouts`, `flag_field_formats`/`flag_document_user_id_duplicates` für `docling`/`ocr_rules`, optionales `reread_page_crops`), `software/configs/benchmark.yaml` & `software/configs/local.yaml` (`rules.header_aliases`).
+  - Evaluation/Bericht: `software/verarbeitung/src/participant_bench/roster_benchmark/duplicate_review.py`, `metrics.py`, `error_report.py`.
+  - API: `software/api_firmen_pc/src/participant_api/models.py` (`self.method in VISION_METHODS`) und `software/api_firmen_pc/tests/test_api_models.py`.
+  - Tests: `software/tests/test_improvements_20261123.py` (neu, 6 Tests).
+- Prüfungen:
+  - `software\.venv\Scripts\python.exe -m pytest -q`: **1.128 bestanden in 139,90 s** (0 fehlgeschlagen).
+  - `software\api_firmen_pc\.venv\Scripts\python.exe -m pytest --basetemp C:\Users\TechLAB_NB_2\AppData\Local\Temp\pytest-api-check -q` (`BypassSandbox: true`, da der Sandbox-Netzwerkfilter lokale Loopback-HTTP-Aufrufe mit HTTP 400 abweist): **52 bestanden in 18,33 s** (0 fehlgeschlagen).
+  - `software\.venv\Scripts\python.exe -m ruff check software\verarbeitung software\tests software\api_firmen_pc`: `All checks passed!`.
+  - `git diff --check`: ohne Befund.
+- Offline-Replay ohne neue GPU-Inferenz auf `software/runs/20261123T082851Z-489c2a75` ($5$ PDFs, $R=296$ Felder, Basis `20261123T095145Z-bb627a0f`):
+  - `vlm`: $180 \to 183$ exakte Felder, $73 \to 70$ falsche, $43 \to 43$ fehlende; $7\times$ `conflicting_duplicate_user_id`, $2\times$ `same_person_double_entry`.
+  - `ocr_vlm`: $177 \to 178$ exakte Felder, $77 \to 68$ falsche, $42 \to 50$ fehlende.
+  - `ocr_rules`: $0 \to 84$ exakte Felder ($68/74$ zugeordnete Personen, $105$ falsche, $107$ fehlende, $184$ zusätzliche Felder).
+- Aktiv vs. optional vs. offen: Alle Sicherheits-, ID-Prüfungs-, Folgeseiten-, `date`-Header-, OOM-Fallback-, `ocr_rules`- und API-Fixes sind aktiv konfiguriert; `reread_uncertain_crops` bleibt standardmäßig `false` (getestet mit Fake-Modell, realer GPU-Wirkungsnachweis auf Handschrift steht aus). Offen bleiben vollständiger 10-PDF-GPU-Lauf, ungesehener Pilot-/Testlauf, fehlende Dokument-/Seiten-/Zweitannotationen, Prozesskosten-Erhebung für `bachelorarbeit/chapters/05_ergebnisse.tex`, visuelle Browserabnahme und Git-Commit.

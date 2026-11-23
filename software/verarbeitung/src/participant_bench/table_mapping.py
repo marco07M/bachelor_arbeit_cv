@@ -4,7 +4,8 @@ import re
 from collections import defaultdict
 
 from .column_context import native_table_geometry, resolve
-from .name_parts import classify_name_pair, infer_column_tiebreaker, split_combined_name
+from .field_signals import is_combined_name_value, looks_like_org_not_id
+from .name_parts import classify_name_pair, classify_name_token, infer_column_tiebreaker, split_combined_name
 from .schema import TEXT_FIELDS, Box, Participant, TextField
 from .structure_assignment import rectangle, union
 from .unlimited_assignment import header_fields, source_rows, table_headers
@@ -117,7 +118,30 @@ def extract_docling(recognized: dict, context: dict | None = None, *, document_i
                         proofs["last_name"]["text"] = clean_first
                         proofs["first_name"]["assignment_rule"] = rule
                         proofs["last_name"]["assignment_rule"] = rule
+            inherited = trace.get("status") == "inherited_from_previous_page"
+            if inherited and fields["personnel_number"].value and looks_like_org_not_id(fields["personnel_number"].value):
+                shifted_org = fields["personnel_number"].value
+                shifted_box = fields["personnel_number"].bbox
+                prior_proof = proofs.pop("personnel_number", None)
+                fields["personnel_number"] = TextField(value=None, state="uncertain")
+                warnings.append("personnel_number: Organisationskürzel auf Folgeseite erkannt; Wert nicht als Personalnummer übernommen")
+                if fields["department"].value in (None, ""):
+                    fields["department"] = TextField(value=shifted_org, state="uncertain", bbox=shifted_box)
+                    if prior_proof:
+                        prior_proof["assignment_rule"] = "inherited_shifted_org_recovered"
+                        proofs["department"] = prior_proof
+                    warnings.append("department: verschobenes Organisationskürzel auf Folgeseite übernommen; manuell prüfen")
             observed_unsplit = combined and value and any(c.isalpha() for c in value) and not any(c.isdigit() for c in value)
+            if inherited and fields["department"].value:
+                dept_val = fields["department"].value.strip()
+                if (dept_val.casefold() in {
+                    (fields["first_name"].value or "").strip().casefold(),
+                    (fields["last_name"].value or "").strip().casefold(),
+                } - {""} or classify_name_token(dept_val.rstrip(",")) in ("given", "family")
+                        or is_combined_name_value(dept_val)):
+                    fields["department"] = TextField(value=None, state="uncertain")
+                    proofs.pop("department", None)
+                    warnings.append("department: Namensbestandteil auf Folgeseite erkannt; nicht als Organisation übernommen")
             if not any(fields[key].value for key in ("first_name", "last_name", "personnel_number")) and not observed_unsplit:
                 if any(cell["text"] for cell in row["cells"]):
                     notes.append(f"Tabelle {table_index}, Zeile {row['row_index']}: kein eindeutig zuordenbarer Identitätswert")
