@@ -43,7 +43,7 @@ Hierzu wird ein modulares, reproduzierbares Evaluationsframework in Python entwi
   \item \texttt{vlm}: Direkte, \ac{ocr}-freie visuelle Informationsextraktion aus dem Seitenbild mittels \texttt{Qwen3-VL-4B-Instruct},
   \item \texttt{ocr\_vlm}: Kontrolliertes Hybridverfahren, das eine unabhängig vorgeschaltete PaddleOCR-Erkennung mit demselben visuellen Modell \texttt{Qwen3-VL-4B-Instruct} kombiniert, indem es neben dem Seitenbild die strukturierten \ac{ocr}-Zellbelege als Zusatzkontext übergibt.
 \end{enumerate}
-Ergänzend unterstützt das Framework Werkzeuge zur mehrstufigen \ac{ocr}-Konfidenzkalibrierung (\texttt{calibration.yaml}) sowie zur kausalen Fehler- und Metrikanalyse, mit denen sich die fünf Verfahren entlang jeder Verarbeitungsstufe im Detail vergleichen lassen.
+Ergänzend zur eingefrorenen 4B-Basis (\texttt{configs/benchmark-five.yaml}) wird im fortgeschrittenen Ausbaustand auch das gepaarte 8B-INT8-Standardprofil (\texttt{configs/benchmark-five-8b.yaml} mit \texttt{Qwen3-8B} und \texttt{Qwen3-VL-8B-Instruct}) auf allen zehn automatisch ausgerichteten Entwicklungsdokumenten evaluiert. Weiterhin unterstützt das Framework Werkzeuge zur mehrstufigen \ac{ocr}-Konfidenzkalibrierung (\texttt{calibration.yaml}) sowie zur kausalen Fehler- und Metrikanalyse, mit denen sich die fünf Verfahren entlang jeder Verarbeitungsstufe im Detail vergleichen lassen.
 
 Zur Wahrung der wissenschaftlichen Präzision und Rechtssicherheit gelten folgende explizite Abgrenzungen:
 \begin{itemize}

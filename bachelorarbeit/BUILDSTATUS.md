@@ -1,5 +1,33 @@
 # Technischer Buildstand
 
+## Zehndokument-8B-Integration vom 24.11.2026
+
+- Überarbeitung und Aktualisierung der Bachelorarbeit um die vollständigen
+  10-PDF-8B-INT8-Benchmark-Ergebnisse (`20261123T124145Z-38c9bbc0` /
+  `20261123T154734Z-772c8bd3`, Commit `640275a`), die `reread_uncertain_crops`-
+  Gegenprobe (`20261124T081258Z-54b09cd3` / `20261124T082129Z-92612c7c`), die
+  dokumentweite User-ID- und Folgeseiten-Shift-Absicherung sowie den aktuellen
+  Teststand (`1.129` lokale Tests, `52` API-Tests) in `frontmatter/kurzfassung.tex`,
+  `frontmatter/abstract.tex`, `chapters/01_einleitung.tex`, `04_umsetzung.tex`,
+  `05_ergebnisse.tex`, `06_diskussion.tex`, `07_fazit.tex` und `appendices/anhang.tex`.
+- **Datenschutzprüfung (`privacy_audit_tex.py`):** Alle `107` neu eingefügten
+  LaTeX-Zeilen gegen `588` normalisierte Referenz-Tokens aus der Excel-Datei
+  automatisch geprüft (**0 Treffer**); sämtliche Mechanismen werden ausschließlich
+  anhand ausdrücklich gekennzeichneter fiktiver Analogbeispiele (`Testperson A/B/C`,
+  `00123456`/`Q123456`/`Q987654`, `AB-12`, `XY-123`) illustriert.
+- **Lokaler Build (`bachelorarbeit/build.ps1`, Standard-Sandbox-Modus):**
+  Exitcode `0`, **85 Seiten** (`bachelorarbeit/build/thesis.pdf` sowie Kopie
+  `bachelorarbeit/thesis.pdf`). **0 `Overfull \hbox`**, **0 `Underfull \hbox`**,
+  **0 unaufgelöste Zitate/Referenzen**, **0 BibTeX-Warnungen** (lediglich der
+  bekannte `epstopdf`-Hinweis zu deaktiviertem Shell-Escape).
+- **Visuelle Seitenprüfung:** Neu gesetzte bzw. geänderte Seiten (`3`, `5`, `50`,
+  `59`--`61`, `64`, `66`, `68`, `73`, `84`) mit PyMuPDF gerendert und einzeln
+  visuell auf sauberen Satz, Tabellenumbrüche und Vertraulichkeit geprüft.
+- Verbleibende `\TODO`-Platzhalter in `05_ergebnisse.tex`: ungesehener Pilot-/Finaltest
+  ($30$--$50$ Listen), unabhängige Dokument-/Seiten-/Zweitannotationen sowie reale
+  BMW-Prozesskostenmessung ($t_{\mathrm{manuell}}$, $t_{\mathrm{Prüfung}}$,
+  $w_{\mathrm{Personal}}$, $e_{\mathrm{Seite}}$).
+
 ## Wissenschaftliche Validität vom 17.11.2026
 
 - Kapitel 2–6, Abkürzungsverzeichnis und verifizierte Literatur gezielt ergänzt:

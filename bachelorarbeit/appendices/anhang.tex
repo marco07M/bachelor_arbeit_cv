@@ -87,6 +87,8 @@ Tabelle~\ref{tab:anhang-config} dokumentiert die eingefrorenen Parameter des akt
     \texttt{models.vlm} (Auflösung) & \texttt{min\_pixels: 65536}, \texttt{max\_pixels: 1048576} & Dynamische Bildauflösung (\ac{bf16}, \texttt{gpu\_memory\_gib: 10}, \texttt{max\_new\_tokens: 8192}). \\
     \addlinespace[2pt]
     \texttt{structures.paddle\_llm} & \texttt{extraction: llm}, \texttt{assignment\_format: legacy\_v13} & PP-StructureV3 + \texttt{PP-OCRv5} in isolierter Runtime mit verlustfreier Input-Kompaktierung. \\
+    \addlinespace[2pt]
+    \texttt{configs/\allowbreak benchmark-five-8b.yaml} & \texttt{Qwen/Qwen3-8B} \& \texttt{Qwen3-VL-8B-Instruct} (\texttt{int8}) & Gepaartes 8B-INT8-Standardprofil (\texttt{b968826d...} / \texttt{0c351dd0...}, \texttt{gpu\_memory\_gib: 11}, \texttt{reread\_uncertain\_crops: false}, \texttt{strip\_numeric\_q\_prefix: true}). \\
     \bottomrule
   \end{tabularx}
 \end{table}

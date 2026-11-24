@@ -135,10 +135,61 @@ Im systematischen Fehleraudit über zehn Entwicklungs-\acp{pdf} mit $20$~Seiten 
   \item \textbf{Wirksamkeit der Literal- und Positionsvalidierung:} Von $29$ im Zehndokumentlauf durch die Evidenzvalidierung abgewiesenen Modellvorschlägen ($7$~\acp{id} und $13$~Organisationen bei \texttt{ocr\_llm}, $9$~\acp{id} bei \texttt{paddle\_llm}) stimmte nach Normalisierung \textbf{kein einziger ($0/29$)} mit der Kursreferenz überein. Ebenso verhinderte die geerbte Spalten-Positionsprüfung auf Seite~2 von \texttt{140829.pdf} netto neun falsche Feldzuordnungen (Precision $66{,}67\,\%$ mit Positionsprüfung vs.\ $57{,}58\,\%$ ohne Positionsprüfung bei identischer Modellantwort).
 \end{enumerate}
 
+\subsection{Vollständiger Zehndokumentvergleich im 8B-Profil auf automatisch ausgerichteten Seiten (\texorpdfstring{$R = 620$}{R = 620})}
+\label{subsec:ergebnisse-zehndokument-8b}
+
+Nach Abschluss aller in Kapitel~\ref{chap:evaluationsframework} beschriebenen Schutz-, Baseline- und Folgeseitenmechanismen (Commit \texttt{640275a}) wurde der vollständige Fünfverfahrenvergleich im gepaarten 8B-INT8-Standardprofil (\texttt{configs/benchmark-five-8b.yaml}: \texttt{ocr\_rules}, \texttt{ocr\_llm}, \texttt{paddle\_llm}, \texttt{vlm}, \texttt{ocr\_vlm}) über alle zehn automatisch ausgerichteten Entwicklungs-\acp{pdf} ($20$~Seiten, $155$~Referenzpersonen, $R = 620$~Referenzfelder je Verfahren) ausgeführt (Lauf \texttt{20261123T124145Z-38c9bbc0}, Bericht \texttt{20261123T154734Z-772c8bd3}). Sämtliche fünf Verfahren verarbeiteten alle $20/20$~Seiten ohne \ac{oom}- oder Ausgabelimit-Abbruch (technische Erfolgsrate $1{,}00$ durchgängig). Tabelle~\ref{tab:ergebnisse-zehndokument-8b} fasst die vollständig reconcilierten Kennzahlen unter primärer Originalrollenbewertung (\texttt{original\_roles}) zusammen; Tabelle~\ref{tab:zehndokument-8b-schriftart} differenziert zusätzlich nach den teilnehmerbezogenen Schriftartgruppen (\emph{Maschinenschrift} vs.\ \emph{Handschrift}).
+
+\begin{table}[htbp]
+  \centering
+  \caption[Zehndokumentvergleich aller fünf Verfahren im 8B-INT8-Profil]{Qualitäts- und Teilnehmermetriken des vollständigen Zehndokumentvergleichs im gepaarten 8B-INT8-Profil ($10$~\acp{pdf}, $20$~ausgerichtete Seiten, $155$~Referenzpersonen, $R = 620$~Felder; primäre Originalrollenbewertung, Bericht \texttt{20261123T154734Z-772c8bd3}).}
+  \label{tab:ergebnisse-zehndokument-8b}
+  \scriptsize
+  \setlength{\tabcolsep}{2.5pt}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r r r r r r r r@{}}
+    \toprule
+    \textbf{Verfahren} & \textbf{$P$} & \textbf{$E$} & \textbf{$W$} & \textbf{$M$} & \textbf{Ex.} & \textbf{$R_{\mathrm{exact}}$} & \textbf{$F_{1,\mathrm{exact}}$} & \textbf{Cov.} & \textbf{$|D|$} & \textbf{$S_{\mathrm{det.}}$} & \textbf{$C_3 / V$} \\
+    \midrule
+    \texttt{ocr\_rules} & $966$ & $270$ & $234$ & $116$ & $455$ & $43{,}55\,\%$ & $34{,}05\,\%$ & $81{,}29\,\%$ & $511$ & $71{,}84\,\%$ & $41 / 10$ \\
+    \texttt{ocr\_llm} & $540$ & $350$ & $167$ & $103$ & $17$ & $56{,}45\,\%$ & $60{,}34\,\%$ & $83{,}39\,\%$ & $523$ & $83{,}67\,\%$ & $79 / 39$ \\
+    \texttt{paddle\_llm} & $531$ & $400$ & $112$ & $108$ & $19$ & $64{,}52\,\%$ & $69{,}50\,\%$ & $82{,}58\,\%$ & $512$ & $91{,}54\,\%$ & $96 / 63$ \\
+    \texttt{vlm} & $595$ & $449$ & $122$ & $49$ & $24$ & $72{,}42\,\%$ & $73{,}91\,\%$ & $92{,}10\,\%$ & $571$ & $91{,}94\,\%$ & $97 / 66$ \\
+    \texttt{ocr\_vlm} & $564$ & $422$ & $116$ & $82$ & $26$ & $68{,}06\,\%$ & $71{,}28\,\%$ & $86{,}77\,\%$ & $538$ & $91{,}51\,\%$ & $96 / 65$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\begin{table}[htbp]
+  \centering
+  \caption[Zehndokumentvergleich nach teilnehmerbezogener Schriftart]{Aufschlüsselung des Zehndokumentvergleichs (\texttt{original\_roles}) nach teilnehmerbezogener Referenz-Schriftartgruppe (\emph{Maschinenschrift} \texttt{m}: $111$~Personen, $R_m = 444$; \emph{Handschrift} \texttt{h}: $44$~Personen, $R_h = 176$).}
+  \label{tab:zehndokument-8b-schriftart}
+  \footnotesize
+  \setlength{\tabcolsep}{3.5pt}
+  \begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}X r r r r r r@{}}
+    \toprule
+    \textbf{Verfahren} & \textbf{\texttt{m}: $E / 444$} & \textbf{\texttt{m}: $R_{\mathrm{exact}}$} & \textbf{\texttt{m}: $S_{\mathrm{det.}}$} & \textbf{\texttt{h}: $E / 176$} & \textbf{\texttt{h}: $R_{\mathrm{exact}}$} & \textbf{\texttt{h}: $S_{\mathrm{det.}}$} \\
+    \midrule
+    \texttt{ocr\_rules} & $265$ & $59{,}68\,\%$ & $82{,}35\,\%$ & $5$ ($6$ Sw.) & $2{,}84\,\%$ & $28{,}10\,\%$ \\
+    \texttt{ocr\_llm} & $341$ & $76{,}80\,\%$ & $91{,}56\,\%$ & $9$ ($10$ Sw.) & $5{,}11\,\%$ & $47{,}21\,\%$ \\
+    \texttt{paddle\_llm} & $356$ & $80{,}18\,\%$ & $94{,}89\,\%$ & $44$ ($45$ Sw.) & $25{,}00\,\%$ & $78{,}37\,\%$ \\
+    \texttt{vlm} & $393$ & $88{,}51\,\%$ & $96{,}88\,\%$ & $56$ ($57$ Sw.) & $31{,}82\,\%$ & $76{,}74\,\%$ \\
+    \texttt{ocr\_vlm} & $374$ & $84{,}23\,\%$ & $95{,}88\,\%$ & $48$ ($51$ Sw.) & $27{,}27\,\%$ & $75{,}45\,\%$ \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Der Gesamtlauf über den zehnteiligen Entwicklungsbestand liefert vier zentrale empirische Befunde:
+\begin{enumerate}
+  \item \textbf{Verfahrensrangfolge im 8B-INT8-Profil:} Unter primärer Originalrollenbewertung erzielt das direkte \ac{vlm} (\texttt{Qwen3-VL-8B-Instruct}) mit $449/620$ exakten Feldern ($R_{\mathrm{exact}} = 72{,}42\,\%$, $F_{1,\mathrm{exact}} = 73{,}91\,\%$, Coverage $92{,}10\,\%$, $66/155$ vollständig exakte Personen) den höchsten Wert vor dem Hybridverfahren \texttt{ocr\_vlm} ($422/620$, $68{,}06\,\%$) und der Text-\ac{llm}-Pipeline \texttt{paddle\_llm} ($400/620$, $64{,}52\,\%$). Unter tolerierter Namensvertauschung (\texttt{best\_fit\_swap}) erreichen \texttt{vlm} $450/620$ ($72{,}58\,\%$, $F_{1,\mathrm{soft}} = 86{,}85\,\%$), \texttt{ocr\_vlm} $425/620$ ($68{,}55\,\%$) und \texttt{paddle\_llm} $401/620$ ($64{,}68\,\%$). Gegenüber dem 8B-Vorlauf (\texttt{20261120T185016Z-1a759bc9}) steigen die exakten Treffer unter Swap-Bewertung bei \texttt{vlm} ($423 \rightarrow 450$), \texttt{ocr\_vlm} ($404 \rightarrow 425$ bei Anstieg der technischen Erfolgsrate von $0{,}90$ auf $1{,}00$) und \texttt{paddle\_llm} ($370 \rightarrow 401$). Die überarbeitete Regelbaseline \texttt{ocr\_rules} steigt von $0$ auf $270$ ($271$ mit Swap) exakte Felder, verursacht ohne sprachmodellgestützte Zeilenfilterung jedoch $455$~Zusatzfelder ($241$~Zusatzpersonen) bei nur $10/155$ vollständig exakten Personen ($F_{1,\mathrm{exact}} = 34{,}05\,\%$).
+  \item \textbf{Gedruckte vs.\ handschriftliche Einträge sowie Feldaufschlüsselung:} Auf den $111$~maschinenschriftlichen Referenzpersonen erzielt \texttt{vlm} $393/444$ exakte Felder ($88{,}51\,\%$) bei $100{,}0\,\%$ Abdeckung und $S_{\mathrm{det.}} = 96{,}88\,\%$, gefolgt von \texttt{ocr\_vlm} ($84{,}23\,\%$) und \texttt{paddle\_llm} ($80{,}18\,\%$). Auf den $44$~handschriftlichen Personen liegen alle Verfahren noch deutlich darunter (\texttt{vlm} $31{,}82\,\%$, \texttt{ocr\_vlm} $27{,}27\,\%$, \texttt{paddle\_llm} $25{,}00\,\%$, \texttt{ocr\_llm} $5{,}11\,\%$, \texttt{ocr\_rules} $2{,}84\,\%$); bei keinem der fünf Verfahren wurde eine der $44$~Handschrift-Personen über alle vier Textfelder vollständig exakt erfasst ($0/44$). Über alle $155$~Personen bleibt \emph{Organisation} das fehleranfälligste Attribut (\texttt{vlm}: $138/155$ Vorname, $118/155$ Nachname, $110/155$ User-\ac{id}, aber nur $84/155$ Organisation exakt; \texttt{ocr\_vlm}: $133 / 122 / 101 / 69$; \texttt{paddle\_llm}: $123 / 111 / 99 / 68$).
+  \item \textbf{Wirksamkeit der dokumentweiten \ac{id}-Prüfung und des Folgeseiten-Schutzes:} Die Protokolle in \texttt{extractions.jsonl} weisen nach, dass die neuen Schutzregeln im Gesamtlauf gezielt greifen: Bei \texttt{vlm} fängt der Folgeseiten-Shift-Schutz $17\times$ ein verschobenes Organisationskürzel als \texttt{department} (\texttt{uncertain}) ab und blockiert $2\times$ fälschlich in die \ac{id}-Spalte gerutschte Kürzel (\emph{fiktives Analogbeispiel:} \texttt{XY-123} in einer unbedruckten \ac{id}-Zelle); \texttt{ocr\_vlm} übernimmt $6\times$ ein verschobenes Kürzel in die Organisation. Die dokumentweite \ac{id}-Prüfung markiert bei \texttt{vlm} $13\times$ eine widersprüchliche Kennungsdopplung bei unterschiedlichen Namen (\emph{fiktives Analogbeispiel:} \enquote{Testperson~B} und \enquote{Testperson~C} mit derselben Kennung \texttt{Q987654}) sowie $2\times$ einen plausiblen Mehrfacheintrag derselben Person (\emph{fiktives Analogbeispiel:} \enquote{Testperson~A} als gedruckter Eintrag \texttt{00123456} und handschriftlicher Zweiteintrag \texttt{Q123456} bei kompatiblem Kürzel \texttt{AB-12}); im Fehlerbericht sind entsprechend $15$~\texttt{vlm}-Zeilen und $79$~\texttt{ocr\_rules}-Zeilen mit \texttt{possible\_duplicate\_entries} zur menschlichen Klärung am Original ausgewiesen.
+  \item \textbf{Kontrollierte Gegenprobe zum zweistufigen Crop-Nachlesen (\texttt{reread\_uncertain\_crops}):} In einer gezielten Zusatzprobe des Hybridverfahrens \texttt{ocr\_vlm} auf dem gemischten Entwicklungsdokument \texttt{140829.pdf} (Lauf \texttt{20261124T081258Z-54b09cd3}, Bericht \texttt{20261124T082129Z-92612c7c}) selektierte und prüfte \texttt{crop\_reread.py} über \texttt{prepare\_rows}-Zeilenlokalisierung insgesamt $13$~Zellausschnitte mit Status \texttt{uncertain} ($1$ auf Seite~1, $12$ auf Seite~2; davon $7$ angewendet inkl.\ dreier Wertänderungen, $5$ wegen fehlender Plausibilität/Lesbarkeit verworfen und $1$ Einzelcrop-Validierungsfehler wegen Nicht-\ac{json}-Ausgabe). Bei $+40{,}62\,\mathrm{s}$ zusätzlicher Nachlesezeit ($500{,}5\,\mathrm{s}$ Gesamtlaufzeit für eine \ac{pdf}) stieg die bedingte Zeichenähnlichkeit auf erkannten Feldern geringfügig von $89{,}40\,\%$ auf $89{,}56\,\%$ ($F_{1,\mathrm{soft}}: 84{,}14\,\% \rightarrow 84{,}29\,\%$) bei unverändert $42/72$ exakten Feldern. Aufgrund dieses geringen Zusatznutzens je Sekunde Laufzeit bleibt \texttt{reread\_uncertain\_crops: false} standardmäßig deaktiviert.
+\end{enumerate}
+
 \subsection{Ausstehende Gesamtläufe auf Pilot- und Testdaten}
 \label{subsec:platzhalter-qualitaet}
 
-\TODO{Vollständiger Fünfer-/Sechser-Benchmarklauf auf allen 10 automatisch ausgerichteten Entwicklungs-PDFs sowie anschließende Ausführung des eingefrorenen Auswahlpiloten ($30$--$50$ unabhängige Listen, mind.\ $5$ Schulungsgruppen) und des gesperrten Abschlusstests über \texttt{participant-bench selection run/compare} bzw.\ \texttt{start\_testframework.cmd}. Sobald mindestens $G \ge 10$ unabhängige geprüfte Abhängigkeitsgruppen vorliegen, werden hier die gepoolten Punkt- und 95-\%-Cluster-Bootstrap-Intervallschätzer aus \texttt{scientific/intervals.csv} und \texttt{scientific/paired.csv} sowie die unabhängigen Seiten-/Handschrift-CER/WER- und Signatur-Präsenzmetriken aus \texttt{ocr-final} (\texttt{configs/calibration.yaml}) eingetragen.}
+\TODO{Ausführung des eingefrorenen Auswahlpiloten ($30$--$50$ unabhängige Listen, mind.\ $5$ Schulungsgruppen) und des gesperrten Abschlusstests auf unberührten Dokumenten über \texttt{participant-bench selection run/compare} bzw.\ \texttt{start\_testframework\_5.cmd} sowie Erfassung der noch ausstehenden unabhängigen Dokument-, Seiten- und Zweitannotationen (Vorlagen \texttt{scientific/metadata\_template.csv} und \texttt{scientific/page\_annotations.template.json}). Sobald mindestens $G \ge 10$ unabhängige geprüfte Abhängigkeitsgruppen vorliegen, werden hier die gepoolten Punkt- und 95-\%-Cluster-Bootstrap-Intervallschätzer aus \texttt{scientific/intervals.csv} und \texttt{scientific/paired.csv} sowie die unabhängigen Seiten-/Handschrift-CER/WER- und Signatur-Präsenzmetriken aus \texttt{ocr-final} (\texttt{configs/calibration.yaml}) eingetragen.}
 
 \section{Zusatzdiagnostik auf eingefrorenen Entwicklungsausgaben}
 \label{sec:ergebnisse-validitaet}
@@ -194,11 +245,32 @@ Tabelle~\ref{tab:effizienz-messungen} stellt die im Dreidokumentlauf (\texttt{20
   \end{tabularx}
 \end{table}
 
-Die Effizienzanalyse liefert drei wesentliche Erkenntnisse für den praktischen Betrieb:
+Für den abschließenden Zehndokumentlauf im gepaarten 8B-INT8-Profil (\texttt{20261123T124145Z-38c9bbc0}, $20$~Seiten, PyTorch-Allokator) fasst Tabelle~\ref{tab:effizienz-messungen-8b} die protokollierten Gesamtlaufzeiten, Seitenmediane und \ac{gpu}-Speicherspitzen zusammen (wobei \texttt{ocr\_rules}, \texttt{ocr\_llm}, \texttt{paddle\_llm} und \texttt{ocr\_vlm} bestehende \ac{ocr}-/Strukturcaches nutzten, während \texttt{vlm} alle $20$~Seiten ohne Cache generierte).
+
+\begin{table}[htbp]
+  \centering
+  \caption[Laufzeiten, Aufrufe und GPU-Speicher im Zehndokumentlauf (8B-INT8)]{Beobachtete Methodenlaufzeiten, Seitenmediane, Modellaufrufe und \ac{gpu}-Speicherspitzen im vollständigen Zehndokumentlauf (\texttt{20261123T124145Z-38c9bbc0}, $20$~Seiten, 8B-INT8-Profil).}
+  \label{tab:effizienz-messungen-8b}
+  \footnotesize
+  \setlength{\tabcolsep}{4pt}
+  \begin{tabularx}{\textwidth}{@{}l r r r r >{\raggedright\arraybackslash}X@{}}
+    \toprule
+    \textbf{Verfahren} & \textbf{Zeit (20\,S.)} & \textbf{Median/S.} & \textbf{Aufr.} & \textbf{Allok.\,/\,Res.} & \textbf{Beobachtetes Laufzeit- und Speicherverhalten} \\
+    \midrule
+    \texttt{ocr\_rules} & $5{,}07\,\mathrm{s}$ & $0{,}20\,\mathrm{s}$ & $0$ & $0{,}00\,\text{GiB}$ & Reine \ac{cpu}-Regelauswertung auf gecachter Tesseract-\ac{ocr}. \\
+    \texttt{ocr\_llm} & $1\,898{,}05\,\mathrm{s}$ & $101{,}82\,\mathrm{s}$ & $29$ & $10{,}13 / 11{,}15\,\text{GiB}$ & $20$~Seiten + $9$~Namensschritte (\texttt{Qwen3-8B}, INT8). \\
+    \texttt{paddle\_llm} & $2\,139{,}89\,\mathrm{s}$ & $110{,}45\,\mathrm{s}$ & $20$ & $10{,}66 / 11{,}17\,\text{GiB}$ & Gecachte Struktur + $20$~frische \texttt{Qwen3-8B}-Aufrufe. \\
+    \texttt{vlm} & $3\,339{,}67\,\mathrm{s}$ & $165{,}15\,\mathrm{s}$ & $20$ & $11{,}09 / 11{,}75\,\text{GiB}$ & \texttt{Qwen3-VL-8B-Instruct} (INT8), $20/20$ gültig ohne Cache. \\
+    \texttt{ocr\_vlm} & $3\,674{,}44\,\mathrm{s}$ & $196{,}27\,\mathrm{s}$ & $20$ & $12{,}09 / 12{,}56\,\text{GiB}$ & Gecachte Paddle-Belege + $20/20$ gültige \ac{vlm}-Generierungen. \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Die Effizienzanalyse liefert vier wesentliche Erkenntnisse für den praktischen Betrieb:
 \begin{enumerate}
-  \item \textbf{Einhaltung des \mbox{16-GiB}-\ac{vram}-Budgets:} Durch das sequenzielle Laden und Entladen der Worker- und Modellprozesse bleiben sämtliche Verfahren innerhalb des lokalen Grafikspeicherbudgets von \mbox{16\,GiB} (\texttt{ocr\_rules} $0\,\text{GiB}$ auf \ac{cpu}, \texttt{Qwen3-4B-Instruct-2507} ca.\ \mbox{8,92--9,05\,GiB}, \texttt{Qwen3-VL-4B-Instruct} unter \mbox{10\,GiB} Allokation).
-  \item \textbf{Dominanz von Tokenlimit-Abbrüchen bei der Laufzeit:} Während eine reguläre \ac{vlm}-Seite im Median rund $37{,}60\,\mathrm{s}$ (bzw.\ $47{,}94\,\mathrm{s}$ bei \texttt{ocr\_vlm}) benötigt, beanspruchen die zwei am Ausgabelimit von $8\,192$~Tokens gescheiterten Folgeseiten des direkten \ac{vlm} zusammen $810{,}04\,\mathrm{s}$ ($84{,}5\,\%$ der gesamten Methodenlaufzeit von $958{,}47\,\mathrm{s}$). Im Hybridverfahren \texttt{ocr\_vlm} führten die zusätzlichen strukturierten PaddleOCR-Hinweise auf denselben sechs Seiten zu sechs formal gültigen Antworten ohne Tokenlimit-Abbruch ($289{,}54\,\mathrm{s}$ Gesamtzeit).
-  \item \textbf{Einfluss von Caching und gemeinsamer Vorverarbeitung:} Bei \texttt{paddle\_llm} stammten im beobachteten Lauf vier Seiten aus dem validierten Zuordnungscache ($0{,}08$--$0{,}10\,\mathrm{s}$), während die beiden frisch generierten Seiten $48{,}54\,\mathrm{s}$ und $21{,}11\,\mathrm{s}$ benötigten. Das Dashboard weist gecachte Zeiten und voll zugerechnete Pipelinezeiten deshalb strikt getrennt aus. Die gemeinsame zweistufige Seitenorientierung benötigte über alle $20$~Seiten des Zehndokumentbestands auf der \ac{cpu} insgesamt $84{,}64\,\mathrm{s}$ ($\approx 4{,}23\,\mathrm{s}$ pro Seite).
+  \item \textbf{Einhaltung des \mbox{16-GiB}-\ac{vram}-Budgets:} Durch das sequenzielle Laden und Entladen der Worker- und Modellprozesse bleiben sämtliche Verfahren auch im 8B-INT8-Profil innerhalb des lokalen Grafikspeicherbudgets von \mbox{16\,GiB} (\texttt{ocr\_rules} $0\,\text{GiB}$ auf \ac{cpu}, \texttt{Qwen3-8B} INT8 $11{,}15$--$11{,}17\,\text{GiB}$ reserviert, \texttt{Qwen3-VL-8B-Instruct} INT8 $11{,}75\,\text{GiB}$ bei \texttt{vlm} bzw.\ $12{,}56\,\text{GiB}$ bei \texttt{ocr\_vlm}). Bei konkurrierender \ac{gpu}-Last durch parallele Desktopprozesse fällt die nutzbare Restreserve bei \texttt{ocr\_vlm} jedoch schmal aus (in einer separaten Parallel-Probe sank das verfügbare Limit auf $12{,}63\,\text{GiB}$, weshalb dort der nun nachgebesserte kaskadierende \ac{oom}-Fallback mit Frame-Freigabe erforderlich wurde).
+  \item \textbf{Dominanz von Tokenlimit-Abbrüchen bei der Laufzeit:} Während eine reguläre 4B-\ac{vlm}-Seite im Dreidokumentlauf im Median rund $37{,}60\,\mathrm{s}$ (bzw.\ $47{,}94\,\mathrm{s}$ bei \texttt{ocr\_vlm}) benötigte, beanspruchten die zwei am Ausgabelimit von $8\,192$~Tokens gescheiterten Folgeseiten des direkten \ac{vlm} zusammen $810{,}04\,\mathrm{s}$ ($84{,}5\,\%$ der gesamten Methodenlaufzeit von $958{,}47\,\mathrm{s}$). Im 8B-INT8-Zehndokumentlauf traten bei erhöhten Seitenmedianen ($165{,}15\,\mathrm{s}$ bzw.\ $196{,}27\,\mathrm{s}$) keine Ausgabelimit-Abbrüche mehr auf ($20/20$~gültige Seiten).
+  \item \textbf{Einfluss von Caching und gemeinsamer Vorverarbeitung:} Bei \texttt{paddle\_llm} stammten im beobachteten Dreidokumentlauf vier Seiten aus dem validierten Zuordnungscache ($0{,}08$--$0{,}10\,\mathrm{s}$), während die beiden frisch generierten Seiten $48{,}54\,\mathrm{s}$ und $21{,}11\,\mathrm{s}$ benötigten. Im 8B-Zehndokumentlauf lagen alle $20$~LLM-Aufrufe frisch ohne LLM-Antwortcache bei einem Median von $110{,}45\,\mathrm{s}$ pro Seite. Das Dashboard weist gecachte Zeiten und voll zugerechnete Pipelinezeiten deshalb strikt getrennt aus. Die gemeinsame zweistufige Seitenorientierung benötigte über alle $20$~Seiten des Zehndokumentbestands auf der \ac{cpu} insgesamt $84{,}64\,\mathrm{s}$ ($\approx 4{,}23\,\mathrm{s}$ pro Seite).
 \end{enumerate}
 
 \section{Wirtschaftlichkeits- und Kostenanalyse}
@@ -222,7 +294,7 @@ Tabelle~\ref{tab:gesamtbewertung} führt die empirischen Befunde aus den Qualit�
 
 \begin{table}[htbp]
   \centering
-  \caption[Vergleichende Gesamtbewertung der fünf untersuchten Extraktionsverfahren]{Vergleichende Gesamtbewertung der fünf untersuchten Extraktionsverfahren (\texttt{configs/benchmark-five.yaml}) auf Basis der nachgewiesenen Entwicklungs- und Diagnoseergebnisse.}
+  \caption[Vergleichende Gesamtbewertung der fünf untersuchten Extraktionsverfahren]{Vergleichende Gesamtbewertung der fünf untersuchten Extraktionsverfahren (\texttt{configs/benchmark-five.yaml} sowie 8B-INT8-Profil \texttt{benchmark-five-8b.yaml}) auf Basis der nachgewiesenen Entwicklungs- und Diagnoseergebnisse.}
   \label{tab:gesamtbewertung}
   \footnotesize
   \setlength{\tabcolsep}{4pt}
@@ -230,15 +302,15 @@ Tabelle~\ref{tab:gesamtbewertung} führt die empirischen Befunde aus den Qualit�
     \toprule
     \textbf{Verfahren} & \textbf{Druckschrift} & \textbf{Handschrift} & \textbf{Effizienz / \ac{vram}} & \textbf{Praktische Eignung und zentrale Grenzen} \\
     \midrule
-    \texttt{ocr\_rules} & Hoch (nur feste Vorlage) & Ungenügend ($0\,\%$) & Sehr hoch ($0{,}07\,\mathrm{s}$/S., \ac{cpu}) & Scheitert bei wechselnden Spaltennamen und kombinierten Namensspalten; im realen Prozess nicht robust einsetzbar. \\
+    \texttt{ocr\_rules} & Befriedigend ($59{,}7\,\%$ \texttt{m}) & Ungenügend ($2{,}8\,\%$ \texttt{h}) & Sehr hoch ($0{,}20\,\mathrm{s}$/S., \ac{cpu}) & Nach Erweiterung auf $43{,}6\,\%$ gesamt verbessert, erzeugt jedoch $455$ Zusatzfelder ($F_{1,\mathrm{exact}} = 34{,}1\,\%$); ohne Filter nicht produktivreif. \\
     \addlinespace[3pt]
-    \texttt{ocr\_llm} & Gut ($S_{\mathrm{det.}} = 93{,}8\,\%$) & Gering (viele leere Antw.) & Mittel ($\approx 22\,\mathrm{s}$/S., $8{,}9\,\text{GiB}$) & Hohe Präzision auf erkannten Zeilen, aber geringe Abdeckung ($49{,}5\,\%$) durch schwache Tesseract-Handschrift. \\
+    \texttt{ocr\_llm} & Gut ($76{,}8\,\%$ \texttt{m}) & Gering ($5{,}1\,\%$ \texttt{h}) & Mittel ($101{,}8\,\mathrm{s}$/S., $11{,}2\,\text{GiB}$) & Hohe Präzision auf gedruckten Zeilen ($S_{\mathrm{det.}} = 91{,}6\,\%$ auf \texttt{m}), verliert Handschrift durch schwache Tesseract-Vorlage. \\
     \addlinespace[3pt]
-    \textbf{\texttt{paddle\_llm}} & \textbf{Sehr gut} & \textbf{Mittel--Gut} & \textbf{Gut ($9{,}05\,\text{GiB}$ \ac{vram})} & \textbf{Beste Text-\ac{llm}-Pipeline ($R_{\mathrm{exact}} = 51{,}1\,\%$, Coverage $68{,}5\,\%$); läuft unabhängig vom \ac{vlm} stabil durch Input-Kompaktierung.} \\
+    \textbf{\texttt{paddle\_llm}} & \textbf{Sehr gut ($80{,}2\,\%$ \texttt{m})} & \textbf{Mittel ($25{,}0\,\%$ \texttt{h})} & \textbf{Mittel ($110{,}5\,\mathrm{s}$/S., $11{,}2\,\text{GiB}$)} & \textbf{Starke Text-\ac{llm}-Pipeline ($R_{\mathrm{exact}} = 64{,}5\,\%$, $96/155$ Zeilen exakt); vollständig entkoppelt vom \ac{vlm} und beleggebunden.} \\
     \addlinespace[3pt]
-    \texttt{vlm} & Gut & Mittel & Gering--Mittel ($\le 10\,\text{GiB}$) & Liest Handschrift direkt im Bild, leidet jedoch unter $8\,192$-Token-Abbrüchen und Header-Konflikten auf Folgeseiten. \\
+    \textbf{\texttt{vlm}} & \textbf{Sehr gut ($88{,}5\,\%$ \texttt{m})} & \textbf{Mittel ($31{,}8\,\%$ \texttt{h})} & \textbf{Niedrig--Mittel ($165{,}2\,\mathrm{s}$/S., $11{,}8\,\text{GiB}$)} & \textbf{Bestes Gesamtergebnis im 8B-Profil ($72{,}4\,\%$ exakt, $92{,}1\,\%$ Coverage, $20/20$ gültig), aber $0/44$ vollständige Handschrift-Personen.} \\
     \addlinespace[3pt]
-    \textbf{\texttt{ocr\_vlm}} & \textbf{Sehr gut} & \textbf{Gut} & \textbf{Mittel ($\approx 48\,\mathrm{s}$/S., $\le 10\,\text{GiB}$)} & \textbf{Kombiniert PaddleOCR und \ac{vlm}; höchste Qualität auf gemischten Seiten ($58{,}3\,\%$ auf \texttt{140829}, $52{,}2\,\%$ nach Folgeseitenreparatur).} \\
+    \textbf{\texttt{ocr\_vlm}} & \textbf{Sehr gut ($84{,}2\,\%$ \texttt{m})} & \textbf{Mittel ($27{,}3\,\%$ \texttt{h})} & \textbf{Niedrig ($196{,}3\,\mathrm{s}$/S., $12{,}6\,\text{GiB}$)} & \textbf{Höchste Stabilität mit \ac{ocr}-Belegspur ($68{,}1\,\%$ exakt, $20/20$ gültig), jedoch höchste Laufzeit und engster \ac{vram}-Puffer.} \\
     \bottomrule
   \end{tabularx}
 \end{table}
