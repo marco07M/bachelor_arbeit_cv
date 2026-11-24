@@ -12,7 +12,7 @@ from test_roster_benchmark import page, person, prediction, ref, saved_run, writ
 from participant_bench.column_context import geometry
 from participant_bench.column_headers import field_roles
 from participant_bench.config import load_config
-from participant_bench.crop_reread import reread_page_crops
+from participant_bench.crop_reread import reread_page_crops, select_crop_candidates
 from participant_bench.field_signals import (
     USER_ID_CONFLICT_NOTE,
     USER_ID_DEPT_MISMATCH_NOTE,
@@ -312,6 +312,168 @@ def test_vision_cuda_oom_fallback_compact_hybrid_and_downscale():
     assert recs[0]["oom_fallback"]["strategy"] == "downscale_image_0.75"
     assert recs[0]["oom_fallback"]["succeeded"] is True
     assert calls_vlm == [(1000, 1000), (750, 750)]
+
+    # 3. ocr_vlm cascading fallback: compact_hybrid_hints also OOMs -> cascades to downscale
+    m_cascade = LocalModel.__new__(LocalModel)
+    m_cascade.method = "ocr_vlm"
+    m_cascade.spec = SimpleNamespace(repo="dummy", tile_height=None, tile_overlap=0)
+    m_cascade.calls = 0
+    calls_cascade = []
+
+    def gen_cascade(text, image=None, **kwargs):
+        calls_cascade.append((len(text), image.size))
+        if len(calls_cascade) <= 2:
+            raise RuntimeError("CUDA out of memory")
+        return valid_payload, {"output_budget_reached": False, "generation_seconds": 0.1, "input_tokens": 10, "output_tokens": 10}
+
+    m_cascade.generate = gen_cascade
+    with Image.new("RGB", (1000, 1000), "white") as img:
+        parts, recs, status, _ = m_cascade.extract(img, {"hints": hints})
+    assert status == "success" and len(parts) == 1
+    assert recs[0]["oom_fallback"]["attempts"] == [
+        "compact_hybrid_hints",
+        "compact_hybrid_hints+downscale_image_0.75",
+    ]
+    assert recs[0]["oom_fallback"]["strategy"] == "compact_hybrid_hints+downscale_image_0.75"
+    assert recs[0]["oom_fallback"]["succeeded"] is True
+    assert m_cascade.calls == 3
+    assert calls_cascade[2][1] == (750, 750)
+
+
+def test_crop_reread_structure_localization_ambiguity_and_thin_padding():
+    p_match = person(user="00112233", first="Erika", last="Muster", code="TU-1")
+    p_match.bbox = None
+    p_match.personnel_number.bbox = None
+    p_match.department.bbox = None
+    p_match.department.state = "uncertain"
+
+    # Shares identical weak token with two structure rows -> ambiguous -> must be skipped
+    p_ambig = person(user=None, first=None, last="Schmidt", code=None)
+    p_ambig.bbox = None
+    p_ambig.first_name.bbox = None
+    p_ambig.first_name.state = "uncertain"
+
+    page_res = PageResult(
+        run_id="r",
+        document_id="d",
+        page_id="p1",
+        page_number=1,
+        method_id="ocr_vlm",
+        status="partial",
+        parse_status="valid",
+        participants=[p_match, p_ambig],
+    )
+    raw = {
+        "responses": [{
+            "identity_column_assignment": {
+                "mapping_provenance": {
+                    "column_intervals": {
+                        "first_name": [0.15, 0.30],
+                        "last_name": [0.30, 0.45],
+                        "personnel_number": [0.05, 0.14],
+                        "department": [0.50, 0.65],
+                    }
+                }
+            }
+        }],
+        "structure": {
+            "row_evidence": [
+                {
+                    "source_cells": [
+                        {"text": "00112233", "bbox": {"x0": 0.05, "y0": 0.20, "x1": 0.14, "y1": 0.24}},
+                        {"text": "Erika Muster", "bbox": {"x0": 0.15, "y0": 0.20, "x1": 0.45, "y1": 0.24}},
+                    ],
+                    "fields": {"first_name": {"text": "Erika", "bbox": {"x0": 0.15, "y0": 0.20, "x1": 0.30, "y1": 0.24}}},
+                },
+                {"source_cells": [{"text": "Schmidt", "bbox": {"x0": 0.30, "y0": 0.30, "x1": 0.45, "y1": 0.34}}], "fields": {}},
+                {"source_cells": [{"text": "Schmidt", "bbox": {"x0": 0.30, "y0": 0.40, "x1": 0.45, "y1": 0.44}}], "fields": {}},
+            ]
+        },
+    }
+    cands = select_crop_candidates(page_res, raw)
+    assert len(cands) == 1
+    assert cands[0][0] == 0 and cands[0][1] == "department"
+    assert cands[0][2] == Box(x0=0.50, y0=0.20, x1=0.65, y1=0.24)
+
+    # Thin crop (10x80 px) gets centered onto >=32px minimum canvas before VLM generation
+    p_thin = person(user="1234", first="Anna", last="Test", code="X")
+    p_thin.department.state = "uncertain"
+    p_thin.department.bbox = Box(x0=0.10, y0=0.20, x1=0.11, y1=0.28)
+    page_thin = PageResult(
+        run_id="r",
+        document_id="d",
+        page_id="p2",
+        page_number=1,
+        method_id="vlm",
+        status="partial",
+        parse_status="valid",
+        participants=[p_thin],
+    )
+    seen_sizes = []
+    fake_model = SimpleNamespace(calls=0)
+
+    def gen_thin(prompt, image, **kwargs):
+        seen_sizes.append(image.size)
+        return json.dumps({"value": "AB-1", "legible": True}), {"output_tokens": 6}
+
+    fake_model.generate = gen_thin
+    raw_thin = {}
+    with Image.new("RGB", (1000, 1000), "white") as img:
+        entries = reread_page_crops(page_thin, img, raw_thin, fake_model, padding=0.0, upscale=1.0)
+    assert len(seen_sizes) == 1
+    assert min(seen_sizes[0]) >= 32
+    assert seen_sizes[0] == (32, 80)
+    assert entries[0]["applied"] is True and p_thin.department.value == "AB-1"
+
+    # Standalone ocr_vlm fallback: localize from native.overall_ocr_res when row_evidence is absent
+    p_native = person(user="00998877", first="Max", last="Huber", code="PE-10")
+    p_native.bbox = None
+    p_native.personnel_number.bbox = None
+    p_native.department.bbox = None
+    p_native.department.state = "uncertain"
+    page_native = PageResult(
+        run_id="r",
+        document_id="d",
+        page_id="p3",
+        page_number=1,
+        method_id="ocr_vlm",
+        status="partial",
+        parse_status="valid",
+        participants=[p_native],
+    )
+    raw_native = {
+        "responses": [{
+            "identity_column_assignment": {
+                "mapping_provenance": {
+                    "column_intervals": {
+                        "first_name": [0.15, 0.30],
+                        "last_name": [0.30, 0.45],
+                        "personnel_number": [0.05, 0.14],
+                        "department": [0.50, 0.65],
+                    }
+                }
+            }
+        }],
+        "structure": {
+            "native": {
+                "width": 1000,
+                "height": 1000,
+                "overall_ocr_res": {
+                    "rec_texts": ["00998877", "Max", "Huber", "PE-10"],
+                    "rec_boxes": [
+                        [50, 220, 140, 250],
+                        [150, 220, 290, 250],
+                        [300, 220, 440, 250],
+                        [500, 220, 640, 250],
+                    ],
+                },
+            }
+        },
+    }
+    native_cands = select_crop_candidates(page_native, raw_native)
+    assert len(native_cands) == 1
+    assert native_cands[0][0] == 0 and native_cands[0][1] == "department"
+    assert native_cands[0][2] == Box(x0=0.50, y0=0.22, x1=0.65, y1=0.25)
 
 
 def test_optional_crop_reread_updates_uncertain_field_and_logs_audit():

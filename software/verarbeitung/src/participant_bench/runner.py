@@ -638,10 +638,10 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
                                 r.timings["crop_reread_seconds"] = reread_elapsed
                                 r.timings["page_wall_seconds"] = r.timings.get("page_wall_seconds", 0) + reread_elapsed
                                 raw_page["status"] = r.status
-                                write_json(raw_path, raw_page)
                                 matching = [i for i, attempt in enumerate(history) if attempt.page_id == r.page_id]
                                 if matching:
                                     history[matching[-1]] = r
+                            write_json(raw_path, raw_page)
                         write_jsonl(history_path, [row.model_dump() for row in history])
                         write_jsonl(checkpoint_path, [row.model_dump() for row in page_results])
                     resource.update(model.resources())

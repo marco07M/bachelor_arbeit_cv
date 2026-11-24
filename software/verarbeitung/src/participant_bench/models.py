@@ -5,6 +5,7 @@ import json
 import os
 import re
 import time
+import traceback
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -960,43 +961,82 @@ class LocalModel:
                 else:
                     response_type = VisualCellPageResponse if self.method in VISION_METHODS else OCRTextPageResponse
                     record.update(prompt_metadata(self.method, text, response_type))
+                    oom_original_error = None
                     try:
                         raw, metadata = self.generate(text, tile)
                     except Exception as exc:
+                        can_compact = self.method == "ocr_vlm" and hint_audit.get("mode") == "full"
+                        can_downscale = tile is not None and tile.width * tile.height > 512 * 512
                         if self.method not in VISION_METHODS or not _is_cuda_oom(exc, getattr(self, "torch", None)):
                             raise
-                        self._release_cuda_cache()
-                        retry_text, retry_image, strategy = text, tile, None
+                        if not can_compact and not can_downscale:
+                            raise
+                        oom_original_error = f"{type(exc).__name__}: {exc}"
+                        traceback.clear_frames(exc.__traceback__)
+                    if oom_original_error is not None:
+                        fallback_attempts = []
                         if self.method == "ocr_vlm" and hint_audit.get("mode") == "full":
                             from .hybrid import hybrid_prompt
 
                             compact_hint, compact_audit = hybrid_prompt(ocr_data["hints"], force_compact=True)
-                            retry_text = VISION_REQUEST + column_hint_block + "\n" + compact_hint + name_context_block
-                            record["text_prompt"] = retry_text
-                            record["text_prompt_sha256"] = digest(retry_text)
-                            record["hybrid_hint_input"] = compact_audit
-                            strategy = "compact_hybrid_hints"
+                            compact_text = (
+                                VISION_REQUEST + column_hint_block + "\n" + compact_hint + name_context_block
+                            )
+                            fallback_attempts.append(("compact_hybrid_hints", compact_text, False, compact_audit))
+                            if tile is not None and tile.width * tile.height > 512 * 512:
+                                fallback_attempts.append((
+                                    "compact_hybrid_hints+downscale_image_0.75",
+                                    compact_text,
+                                    True,
+                                    compact_audit,
+                                ))
                         elif tile is not None and tile.width * tile.height > 512 * 512:
-                            scaled_size = (max(1, round(tile.width * 0.75)), max(1, round(tile.height * 0.75)))
-                            retry_image = tile.resize(scaled_size, Image.Resampling.LANCZOS)
-                            strategy = "downscale_image_0.75"
-                        else:
-                            raise
-                        progress.log(f"{self.method}: CUDA-Speicher knapp; einmaliger Fallback ({strategy})")
-                        self.calls += 1
-                        record["oom_fallback"] = dict(
-                            triggered=True,
-                            original_error=f"{type(exc).__name__}: {exc}",
-                            strategy=strategy,
-                            succeeded=False,
-                        )
-                        try:
-                            record.update(prompt_metadata(self.method, retry_text, response_type))
-                            raw, metadata = self.generate(retry_text, retry_image)
-                            record["oom_fallback"]["succeeded"] = True
-                        finally:
-                            if retry_image is not tile and retry_image is not None:
-                                retry_image.close()
+                            fallback_attempts.append(("downscale_image_0.75", text, True, None))
+
+                        tried_strategies = []
+                        for attempt_index, (strategy, retry_text, do_downscale, compact_audit) in enumerate(
+                            fallback_attempts
+                        ):
+                            self._release_cuda_cache()
+                            progress.log(f"{self.method}: CUDA-Speicher knapp; Fallback ({strategy})")
+                            self.calls += 1
+                            tried_strategies.append(strategy)
+                            if retry_text != text:
+                                record["text_prompt"] = retry_text
+                                record["text_prompt_sha256"] = digest(retry_text)
+                            if compact_audit is not None:
+                                record["hybrid_hint_input"] = compact_audit
+                            record["oom_fallback"] = dict(
+                                triggered=True,
+                                original_error=oom_original_error,
+                                strategy=strategy,
+                                attempts=list(tried_strategies),
+                                succeeded=False,
+                            )
+                            retry_image = tile
+                            if do_downscale:
+                                scaled_size = (
+                                    max(1, round(tile.width * 0.75)),
+                                    max(1, round(tile.height * 0.75)),
+                                )
+                                retry_image = tile.resize(scaled_size, Image.Resampling.LANCZOS)
+                            oom_again = False
+                            try:
+                                record.update(prompt_metadata(self.method, retry_text, response_type))
+                                raw, metadata = self.generate(retry_text, retry_image)
+                                record["oom_fallback"]["succeeded"] = True
+                                break
+                            except Exception as retry_exc:
+                                is_last = attempt_index == len(fallback_attempts) - 1
+                                if is_last or not _is_cuda_oom(retry_exc, getattr(self, "torch", None)):
+                                    raise
+                                traceback.clear_frames(retry_exc.__traceback__)
+                                oom_again = True
+                            finally:
+                                if retry_image is not tile and retry_image is not None:
+                                    retry_image.close()
+                            if not oom_again:
+                                break
                 record.update(raw_response=raw, **metadata)
                 if metadata["output_budget_reached"]:
                     record["error_stage"] = "output_budget"
