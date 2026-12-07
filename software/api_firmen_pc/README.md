@@ -6,12 +6,17 @@ Die gemeinsamen PDF-, Extraktions-, Signatur-, Export- und Excel-Funktionen
 werden als Quellpaket eingebunden; hier werden **keine GPU-Modellgewichte**
 installiert. Der API-Adapter wird ausschließlich durch diesen Einstieg aktiviert.
 
-Die aktuelle API-Version verwendet dieselbe Spaltenzuordnung wie die lokale
-VLM-Auswertung: vollständige Tabellenzeilen einschließlich leerer Benutzerfelder,
-getrennte Kurzzeichen und Prüfhinweise bei mehrdeutigen Spalten. Dafür müssen auch
-die gemeinsamen Quellen unter `software/verarbeitung/` aktualisiert werden; ältere
-ZIP-Pakete enthalten diese Änderung nicht. Der API-Modellname wird über
-`BMW_VLM_MODEL` gewählt. Die lokale Umstellung auf Qwen3-4B ändert kein API-Modell.
+Die aktuelle API-Version verwendet denselben Stand wie die lokale VLM-Auswertung:
+aktuelles Prompt- und Antwortschema (`training_header`, semantische Felder
+`personnel_number`/`department`, Folgeseiten-Spaltenkontext und Versatzschutz,
+Widerspruchsprüfung zwischen Namenszelle und semantischer Lesung),
+dokumentweite User-ID-Duplikat- und Formatprüfungen, druckbaren Dokumentexport
+(`ergebnis_pdf/`), `strip_numeric_q_prefix: true` im Testframework sowie die
+optionale Zellausschnitt-Nachlese (`reread_uncertain_crops`). Dafür müssen auch
+die gemeinsamen Quellen unter `software/verarbeitung/` über
+`scripts/export_company_bundle.py` aktualisiert werden; ältere ZIP-Pakete
+enthalten diese Änderungen nicht. Der API-Modellname wird über `BMW_VLM_MODEL`
+gewählt. Lokale Modellwechsel ändern kein API-Modell.
 
 ## Ablauf wie beim bisherigen Testskript
 

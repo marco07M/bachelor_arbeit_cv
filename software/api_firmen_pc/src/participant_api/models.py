@@ -14,7 +14,7 @@ import urllib.request
 from typing import Any
 
 from participant_bench.config import VISION_METHODS, Config, ModelConfig
-from participant_bench.models import LocalModel, Unavailable, build_system, generation_schema
+from participant_bench.models import LocalModel, Unavailable, build_system, generation_schema, prompt_metadata
 from participant_bench.progress import Progress
 from participant_bench.schema import OCRTextPageResponse, VisualCellPageResponse
 from PIL import Image
@@ -281,12 +281,15 @@ class APIModel(LocalModel):
         if image is not None:
             with image.convert("RGB") as source:
                 scale = min(1.0, math.sqrt(self.spec.max_pixels / (source.width * source.height)))
-                with source.resize(
-                    (max(1, round(source.width * scale)), max(1, round(source.height * scale)))
-                ) as resized:
-                    stream = io.BytesIO()
-                    resized.save(stream, format="PNG")
-                    encoded = base64.b64encode(stream.getvalue()).decode("ascii")
+                stream = io.BytesIO()
+                if scale < 1.0:
+                    with source.resize(
+                        (max(1, round(source.width * scale)), max(1, round(source.height * scale)))
+                    ) as resized:
+                        resized.save(stream, format="PNG")
+                else:
+                    source.save(stream, format="PNG")
+                encoded = base64.b64encode(stream.getvalue()).decode("ascii")
             content.append(
                 {
                     "type": "image_url",
@@ -335,6 +338,7 @@ class APIModel(LocalModel):
                 )
 
             metadata = {
+                **prompt_metadata(self.method, text, response_type, system_prompt),
                 "generation_seconds": time.perf_counter() - started,
                 "input_tokens": numeric(usage.get("prompt_tokens")),
                 "output_tokens": numeric(usage.get("completion_tokens")),

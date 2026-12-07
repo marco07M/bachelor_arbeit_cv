@@ -12,7 +12,14 @@ def bundle_files(software: Path):
     paths += [software / "testframework" / "config.yaml"]
     paths += [
         software / "configs" / name
-        for name in ("local.yaml", "smoke.yaml", "vlm-comparison.yaml")
+        for name in (
+            "local.yaml",
+            "smoke.yaml",
+            "vlm-comparison.yaml",
+            "benchmark.yaml",
+            "benchmark-vlm8b.yaml",
+            "benchmark-8b.yaml",
+        )
     ]
     paths += sorted((software / "verarbeitung" / "src" / "participant_bench").rglob("*.py"))
     paths += sorted((software / "vorverarbeitung").glob("*.py"))

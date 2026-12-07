@@ -14,8 +14,14 @@ import pymupdf
 import pytest
 import yaml
 from participant_bench.config import Config, ModelConfig
-from participant_bench.io import file_hash, read_json, read_jsonl
-from participant_bench.models import Unavailable, create_model
+from participant_bench.io import digest, file_hash, read_json, read_jsonl
+from participant_bench.models import (
+    PROMPT_VERSION,
+    Unavailable,
+    build_system,
+    create_model,
+    generation_schema,
+)
 from participant_bench.runner import run
 from participant_bench.schema import Box, SignatureResponse
 from participant_bench.signature_review import recheck_run
@@ -45,7 +51,7 @@ PERSON = {"first_name": "Anna", "last_name": "Weber", "personnel_number": "00123
 
 @pytest.fixture
 def service(monkeypatch):
-    state = SimpleNamespace(requests=[], status=200, finish_reason="stop", custom=None)
+    state = SimpleNamespace(requests=[], status=200, finish_reason="stop", custom=None, responder=None)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -64,6 +70,8 @@ def service(monkeypatch):
                 data = {"access_token": TOKEN, "token_type": "Bearer", "expires_in": 300}
             elif self.path == "/v1/models":
                 data = {"data": [{"id": "synthetic-vision"}, {"id": "synthetic-text"}]}
+            elif state.responder is not None:
+                data = state.responder(json.loads(body), len(state.requests))
             else:
                 payload = json.loads(body)
                 schema = payload["messages"][0]["content"]
@@ -328,6 +336,12 @@ def test_api_factory_image_schema_and_usage_without_loading_local_weights(servic
     with Image.open(io.BytesIO(base64.b64decode(data_url.split(",")[1]))) as image:
         assert image.width * image.height <= spec.max_pixels + image.width + image.height
     assert metadata["input_tokens"] == 40 and metadata["output_tokens"] == 25
+    assert metadata["prompt_family_version"] == PROMPT_VERSION
+    expected_system = build_system("vlm", SignatureResponse, "test")
+    assert metadata["system_prompt"] == expected_system
+    assert metadata["system_prompt_sha256"] == digest(expected_system)
+    assert metadata["text_prompt_sha256"] == digest("synthetic")
+    assert metadata["generation_schema_sha256"] == digest(generation_schema(SignatureResponse))
     assert model.resources()["peak_gpu_allocated_bytes"] is None
     assert KEY not in raw
 
@@ -670,3 +684,201 @@ def test_api_framework_check_requires_no_credentials_or_model_requests(service, 
     assert not service.requests
     message = json.loads(capsys.readouterr().out)
     assert message["input_pdfs"] == 1 and not message["network_contacted"]
+
+
+def _draw_synthetic_table(page, row_count: int = 2):
+    x_edges = [60, 170, 290, 420, 535]
+    top = 150
+    bottom = top + 36 * (row_count + 1)
+    for x in x_edges:
+        page.draw_line((x, top), (x, bottom), color=(0, 0, 0), width=2)
+    for idx in range(row_count + 2):
+        y = top + idx * 36
+        page.draw_line((x_edges[0], y), (x_edges[-1], y), color=(0, 0, 0), width=2)
+
+
+def test_api_vlm_parity_with_local_vlm_continuation_duplicates_and_document_export(
+    service, tmp_path, monkeypatch
+):
+    raw = tmp_path / "pdfs"
+    raw.mkdir()
+    with pymupdf.open() as document:
+        p1 = document.new_page(width=595, height=842)
+        p1.insert_text((60, 70), "Anwesenheitsliste\nSchulungstitel: Arbeitssicherheit\nDatum: 01.12.2026")
+        _draw_synthetic_table(p1, row_count=2)
+        p2 = document.new_page(width=595, height=842)
+        _draw_synthetic_table(p2, row_count=2)
+        document.save(raw / "123456.pdf")
+
+    seen_prompts = []
+
+    def respond(payload, _request_count):
+        user_text = payload["messages"][1]["content"][0]["text"]
+        seen_prompts.append(user_text)
+        if len(seen_prompts) == 1:
+            result = {
+                "training_header": "Anwesenheitsliste\nSchulungstitel: Arbeitssicherheit\nDatum: 01.12.2026",
+                "name_order": {"order": "given_family", "basis": "document", "evidence": "Vorname | Nachname"},
+                "identity_headers": ["Benutzer", "Vorname", "Nachname", "Kurzzeichen"],
+                "participants": [
+                    {
+                        "row_ref": "1",
+                        "first_name": "Anna",
+                        "last_name": "Weber",
+                        "personnel_number": "Q001234",
+                        "department": "AB-12",
+                        "identity_cells": ["Q001234", "12345", "Weber", "AB-12"],
+                        "signature_present": True,
+                    }
+                ],
+                "page_text": None,
+            }
+        else:
+            assert "DOCUMENT_COLUMN_CONTEXT" in user_text
+            assert '"source_page": 1' in user_text
+            assert '"expected_roles":' in user_text
+            result = {
+                "training_header": None,
+                "name_order": {"order": "given_family", "basis": "document", "evidence": "Folgeseite"},
+                "identity_headers": [None, None, None, None],
+                "participants": [
+                    {
+                        "row_ref": "2",
+                        "first_name": "Max",
+                        "last_name": "Muster",
+                        "personnel_number": "009988",
+                        "department": "CD-34",
+                        "identity_cells": ["CD-34", "Max", "Muster", ""],
+                        "signature_present": False,
+                    },
+                    {
+                        "row_ref": "3",
+                        "first_name": "Eva",
+                        "last_name": "Klein",
+                        "personnel_number": "Q001234",
+                        "department": "EF-56",
+                        "identity_cells": ["Q001234", "Eva", "Klein", "EF-56"],
+                        "signature_present": True,
+                    },
+                ],
+                "page_text": None,
+            }
+        return {
+            "choices": [{"message": {"content": json.dumps(result)}, "finish_reason": "stop"}],
+            "model": "synthetic-vision",
+            "usage": {"prompt_tokens": 100, "completion_tokens": 50},
+        }
+
+    service.responder = respond
+    config = Config(
+        methods=["vlm"],
+        models={"vlm": oauth_spec(service, response_format="json_schema")},
+        output_dir=str(tmp_path / "runs"),
+        cache_dir=str(tmp_path / "cache"),
+    )
+    config.pdf.auto_orient = False
+    config.signature.backend = "opencv"
+    monkeypatch.setattr("participant_bench.runner.environment", lambda *args: {})
+
+    output, summary = run(config, raw)
+    assert len(seen_prompts) == 2
+    assert summary["vlm"]["models_required"] == ["synthetic-vision"]
+    assert summary["vlm"]["models_used"] == ["synthetic-vision"]
+    assert summary["vlm"]["signature_components"]["native_extraction"] == "API-VLM page evidence"
+    assert "synthetic-vision" in (output / "report.html").read_text(encoding="utf-8")
+
+    pages = read_jsonl(output / "vlm/extractions.jsonl")
+    assert len(pages) == 2
+    p1_person = pages[0]["participants"][0]
+    assert p1_person["first_name"]["value"] == "Anna"
+    assert p1_person["first_name"]["state"] == "uncertain"
+
+    p2_row1, p2_row2 = pages[1]["participants"]
+    assert p2_row1["personnel_number"]["value"] == "009988"
+    assert p2_row1["personnel_number"]["state"] == "uncertain"
+    assert p2_row1["department"]["value"] == "CD-34"
+    assert p2_row1["department"]["state"] == "uncertain"
+
+    assert any("Identische ID bei unterschiedlichen Personen" in note for note in p1_person["review_notes"])
+    assert any("Identische ID bei unterschiedlichen Personen" in note for note in p2_row2["review_notes"])
+
+    export_dir = output / "vlm/ergebnis_pdf"
+    export_index = read_json(export_dir / "index.json")
+    assert len(export_index) == 1
+    assert (export_dir / export_index[0]["pdf"]).is_file()
+    exported = read_json(export_dir / export_index[0]["json"])
+    assert exported["metadata"]["title"]["value"] == "Arbeitssicherheit"
+    assert exported["metadata"]["date"]["value"] == "01.12.2026"
+    assert exported["participants"][0]["personnel_number"]["value"] == "001234"
+    assert exported["participants"][0]["personnel_number"]["original_value"] == "Q001234"
+    assert exported["participants"][0]["duplicate"] is True
+    assert exported["participants"][2]["duplicate"] is True
+
+
+def test_api_vlm_supports_optional_crop_reread(service, tmp_path, monkeypatch):
+    raw = tmp_path / "pdfs"
+    raw.mkdir()
+    with pymupdf.open() as document:
+        page = document.new_page(width=595, height=842)
+        _draw_synthetic_table(page, row_count=1)
+        document.save(raw / "123456.pdf")
+
+    call_payloads = []
+
+    def respond(payload, _request_count):
+        call_payloads.append(payload)
+        system_prompt = payload["messages"][0]["content"]
+        if "CropRereadResponse" in system_prompt:
+            content = {"value": "007654", "legible": True, "note": "clear crop"}
+        else:
+            content = {
+                "name_order": {"order": "given_family", "basis": "document", "evidence": "Vorname | Nachname"},
+                "identity_headers": ["Benutzer", "Vorname", "Nachname", "Kurzzeichen"],
+                "participants": [
+                    {
+                        "row_ref": "1",
+                        "first_name": "Anna",
+                        "last_name": "Weber",
+                        "personnel_number": None,
+                        "department": "AB-12",
+                        "identity_cells": [None, "Anna", "Weber", "AB-12"],
+                        "signature_present": True,
+                    }
+                ],
+                "page_text": None,
+            }
+        return {
+            "choices": [{"message": {"content": json.dumps(content)}, "finish_reason": "stop"}],
+            "model": "synthetic-vision",
+            "usage": {"prompt_tokens": 80, "completion_tokens": 20},
+        }
+
+    service.responder = respond
+    spec = oauth_spec(service, response_format="json_schema")
+    spec.reread_uncertain_crops = True
+    config = Config(
+        methods=["vlm"],
+        models={"vlm": spec},
+        output_dir=str(tmp_path / "runs"),
+        cache_dir=str(tmp_path / "cache"),
+    )
+    config.pdf.auto_orient = False
+    config.signature.backend = "opencv"
+    monkeypatch.setattr("participant_bench.runner.environment", lambda *args: {})
+
+    output, _ = run(config, raw)
+    assert len(call_payloads) == 2
+    assert call_payloads[1]["max_tokens"] == 64
+
+    pages = read_jsonl(output / "vlm/extractions.jsonl")
+    person = pages[0]["participants"][0]
+    assert person["personnel_number"]["value"] == "007654"
+    assert person["personnel_number"]["state"] == "uncertain"
+
+    raw_records = read_jsonl(output / "vlm/raw.jsonl")
+    rereads = raw_records[0]["crop_rereads"]
+    assert len(rereads) == 1 and rereads[0]["applied"] is True
+    assert rereads[0]["metadata"]["system_prompt_sha256"]
+    assert rereads[0]["metadata"]["generation_schema_sha256"]
+    assert read_json(output / "vlm/resources.json")["http_model_requests"] == 2
+    assert pages[0]["calls"] == 2

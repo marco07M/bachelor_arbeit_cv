@@ -512,7 +512,7 @@ def inspect_signature_cells(participants, image, raw, config, previous=None, *, 
             if any(other is not person and other.bbox and
                    min(region.y1, other.bbox.y1) > max(region.y0, other.bbox.y0) for other in participants):
                 region, basis = None, "overlapping_participant_rows"
-            if any(r.get("output_index") == index and r.get("location_source") == "local_vlm"
+            if any(r.get("output_index") == index and r.get("location_source") in ("local_vlm", "api_vlm")
                    for r in raw.get("signature_checks", [])):
                 basis = "estimated_row_position"
         cells = []

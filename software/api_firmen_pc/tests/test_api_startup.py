@@ -74,6 +74,13 @@ def test_export_contains_shared_sources_but_no_private_data(tmp_path):
     assert "software/api_firmen_pc/certificates/BMW_Trusted_Certificates_Latest.pem" in names
     assert "software/api_firmen_pc/docs/gate-zugang.md" in names
     assert "software/configs/vlm-comparison.yaml" in names
+    assert "software/configs/benchmark-8b.yaml" in names
+    assert "software/verarbeitung/src/participant_bench/field_signals.py" in names
+    assert "software/verarbeitung/src/participant_bench/crop_reread.py" in names
+    assert "software/verarbeitung/src/participant_bench/document_export.py" in names
+    assert "software/verarbeitung/src/participant_bench/roster_benchmark/duplicate_review.py" in names
+    assert "software/verarbeitung/src/participant_bench/roster_benchmark/schriftart_report.py" in names
+    assert "software/verarbeitung/src/participant_bench/roster_benchmark/scientific_validity.py" in names
     assert not any(
         name.endswith(".pdf") or {"privat", ".venv", "models", "runs", ".cache"} & set(Path(name).parts)
         for name in names
@@ -104,3 +111,29 @@ def test_api_ocr_profile_has_separate_configured_remote_llm_and_vlm():
     assert config.models["ocr_llm"].backend == config.models["vlm"].backend == "api"
     assert connection_config(config.models["ocr_llm"]).model_env == "BMW_LLM_MODEL"
     assert connection_config(config.models["vlm"]).model_env == "BMW_VLM_MODEL"
+
+
+def test_api_profiles_match_local_8b_vlm_parameters_and_header_aliases():
+    from participant_api.cli import DEFAULT_CONFIG
+    from participant_api.config import load_config
+
+    api_bmw = load_config(DEFAULT_CONFIG)
+    api_generic = load_config(Path("configs/api.yaml"))
+    local_8b = load_config(Path("../configs/benchmark-8b.yaml"))
+
+    assert api_bmw.pdf.dpi == api_generic.pdf.dpi == local_8b.pdf.dpi == 220
+    assert api_bmw.rules.header_aliases == api_generic.rules.header_aliases == local_8b.rules.header_aliases
+    assert "geburtstag" in api_bmw.rules.header_aliases["date"]
+    assert "geburtsdatum" in api_bmw.rules.header_aliases["date"]
+
+    for cfg in (api_bmw, api_generic):
+        vlm = cfg.models["vlm"]
+        ref = local_8b.models["vlm"]
+        assert vlm.max_new_tokens == ref.max_new_tokens == 8192
+        assert vlm.min_pixels == ref.min_pixels == 65536
+        assert vlm.max_pixels == ref.max_pixels == 1048576
+        assert vlm.tile_height is ref.tile_height is None
+        assert vlm.tile_overlap == ref.tile_overlap == 0
+        assert vlm.do_sample is ref.do_sample is False
+        assert vlm.reread_uncertain_crops is ref.reread_uncertain_crops is False
+    assert api_generic.models["ocr_llm"].max_new_tokens == 8192

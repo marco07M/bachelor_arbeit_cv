@@ -68,6 +68,14 @@ class MemoryMonitor:
         self.thread.join()
 
 
+def _model_label(spec, identity=None):
+    if spec.repo:
+        return spec.repo
+    if isinstance(identity, dict) and identity.get("model"):
+        return str(identity["model"])
+    return None
+
+
 def aggregate_status(pages):
     counts = Counter(p.status for p in pages)
     if not pages:
@@ -941,9 +949,15 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
             "output_unknown_text_fields": unknown_fields,
             "output_signature_fields": len(output_participants),
             "signature_backend": "none" if method == "ocr_raw" else config.signature.backend,
-            "signature_components": dict(native_extraction="Qwen3-VL page evidence" if method in VISION_METHODS else
-                                         "No signature decision from OCR text", common_stage=config.signature.backend,
-                                         separate_vlm_detail_checks=config.signature.backend in ("local_vlm", "vlm")),
+            "signature_components": dict(
+                native_extraction=(
+                    ("Qwen3-VL page evidence" if config.models[method].backend == "local" else "API-VLM page evidence")
+                    if method in VISION_METHODS
+                    else "No signature decision from OCR text"
+                ),
+                common_stage=config.signature.backend,
+                separate_vlm_detail_checks=config.signature.backend in ("local_vlm", "vlm"),
+            ),
             "model_backend": (config.models[method].backend if method in config.models else
                               "local" if method in config.structures else "tesseract" if method == "ocr_raw" else "ocr_rules"),
             "assignment_backend": ("local_llm" if method in assignment_methods else
@@ -951,12 +965,24 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
                                    "deterministic_headers" if method == "docling" else None),
             "structure_backend": ("PP-StructureV3" if method in ("paddle_structure", "paddle_llm", "ocr_vlm") else
                                   "TableFormer" if method == "docling" else None),
-            "models_required": ([config.models[method].repo] if method in config.models else []) +
-                               ([config.models["ocr_llm"].repo] if method in assignment_methods else []) +
-                               ([config.models["vlm"].repo] if method in vlm_assist_methods else []),
-            "models_used": ([config.models[method].repo] if method in config.models and not unavailable and not resource.get("load_failed") else []) +
-                           ([config.models["ocr_llm"].repo] if method in assignment_methods and resource.get("assignment_model", {}).get("status") != "unavailable" else []) +
-                           ([config.models["vlm"].repo] if method in vlm_assist_methods and resource.get("vlm_assist_model", {}).get("status") not in ("unavailable", "not_needed") else []),
+            "models_required": [
+                label
+                for label in (
+                    ([_model_label(config.models[method], identities.get(method))] if method in config.models else [])
+                    + ([_model_label(config.models["ocr_llm"], identities.get("ocr_assignment_llm") or identities.get("ocr_llm"))] if method in assignment_methods else [])
+                    + ([_model_label(config.models["vlm"], identities.get("docling_vlm_assist") or identities.get("vlm"))] if method in vlm_assist_methods else [])
+                )
+                if label
+            ],
+            "models_used": [
+                label
+                for label in (
+                    ([_model_label(config.models[method], identities.get(method))] if method in config.models and not unavailable and not resource.get("load_failed") else [])
+                    + ([_model_label(config.models["ocr_llm"], identities.get("ocr_assignment_llm") or identities.get("ocr_llm"))] if method in assignment_methods and resource.get("assignment_model", {}).get("status") != "unavailable" else [])
+                    + ([_model_label(config.models["vlm"], identities.get("docling_vlm_assist") or identities.get("vlm"))] if method in vlm_assist_methods and resource.get("vlm_assist_model", {}).get("status") not in ("unavailable", "not_needed") else [])
+                )
+                if label
+            ],
             "model_identity": identities.get(method),
             "inference_parameters": config.models[method].model_dump() if method in config.models else None,
             "ocr_cache_cost_basis": "Recorded recognition time is charged on cache hits; loading is measured per method",

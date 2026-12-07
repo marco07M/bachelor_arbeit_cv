@@ -8,6 +8,17 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
 
 ## Aktueller Stand
 
+### Gebündelte Modelleingaben des 8B-Vergleichs (07.12.)
+
+- Lokale Prüfdatei `software/data/modelleingaben-8b-20261207/modelleingaben_8b.pdf`
+  zum Lauf `20261207T094024Z-453bcfab`. Sie zeigt die beiden Modellraster nach
+  der Bildaufbereitung und die neun gespeicherten Nutzerprompts der vier
+  Modellverfahren. Die vollständigen Systemprompts und Bildraster sind als
+  JSON- und PNG-Dateien eingebettet.
+- Die strukturierte Ausgabe desselben Laufs ist separat in
+  `software/data/teilnehmerausgaben-8b-20261207/teilnehmerausgaben_8b.pdf`
+  gebündelt. Die klickbare Übersicht führt zu den fünf Ergebnislisten.
+
 ### Ausstehende Remote-Änderungen lokal übernommen (07.12.)
 
 - **Auftrag / umgesetzt:** auf Wunsch ausstehende Pulls zusammenführen.
@@ -54,10 +65,15 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
   wählbar. `ocr_llm`, `paddle_llm`, `vlm` und `ocr_vlm` verwenden eine gemeinsame
   fest versionierte Modellbasis. Der Starter ergänzt Transformers 5.12 für den
   Versuch und verwendet die PyTorch-/CUDA-Installation der vorhandenen `.venv`.
-- Getestet sind CMD-Eingabeprüfung, Konfigurationsparität mit dem 8B-Profil und
-  CUDA-INT8-Generierung für Text und Bild mit verkleinertem Qwen3.5-Testcheckpoint
-  und den originalen Prozessordateien. Die Messung mit vollen 9B-Gewichten auf
-  den Referenz-PDFs ist noch offen.
+- Der Vergleich mit den vollen 9B-Gewichten wurde für eine zweiseitige
+  Referenz-PDF mit Seed 42 abgeschlossen. Qwen3.5 erzielt bei den
+  Textverfahren 39/72 bzw. 47/72 exakte Felder gegenüber 37/72 bzw. 44/72
+  mit dem 8B-Profil. Drei der vier Qwen3.5-Bildantworten scheitern am
+  strikten JSON-Parser, weil sie in Markdown-Codeblöcken stehen.
+- Die getrennte Offline-Gegenprobe erzielt nach Entfernen dieser Hüllen
+  55/72 Felder im direkten VLM (8B live 49/72) und 50/72 im Hybridverfahren
+  (8B live 51/72). Beide 9B-Bildverfahren haben im Replay je zwei gültige
+  Seiten. Eine produktive Formatbehandlung und ein breiter Vergleich stehen aus.
 
 ### Teilnehmerzeilen und druckbare Dokumentergebnisse (01.12.)
 
@@ -4323,3 +4339,67 @@ auf die dort datierten Stände.
   API-Markdown und zusammengeführte Übergabe bleiben als lokale uncommittete
   Dokumentation erhalten. Vor weiteren fachlichen Änderungen den neuen Stand
   und die aktualisierten Regeln in `AGENTS.md` zugrunde legen.
+
+### 07.12.2026 · Auswertung der beiden lokalen Qwen-Piloten
+
+- Auftrag: Die abgeschlossenen Läufe Qwen3-8B/Qwen3-VL-8B und Qwen3.5-9B
+  vergleichen. Geändert wurden diese Übergabe und die ignorierten,
+  separaten Diagnoseartefakte unter `software/.cache/qwen35-fence-replay-3m3odwxe/`.
+  Originalberichte und Extraktionen wurden geprüft und blieben hashgleich.
+- 8B live: Extraktion `20261207T094024Z-453bcfab`, Bericht
+  `20261207T095820Z-3fbacae5`. 9B live: Extraktion
+  `20261207T090003Z-3ed4de6e`, Bericht `20261207T093442Z-09e6dcf1`.
+  Eingaben, beide vorbereiteten Seitenbilder, Referenzsnapshot und
+  Zuordnungsregeln stimmen überein. 1 Entwicklungs-PDF, 18 Referenzpersonen,
+  72 Felder. Beide Feldbilanzen sind konsistent. Die Laufzeiten enthalten
+  unterschiedlich genutzte Caches (Paddle-Feldzuordnung im 8B-Lauf 2/2
+  Cache-Treffer, im 9B-Lauf 0/2). Die Transformers-Versionen sind
+  4.57.6 bzw. 5.12.0. Der Systempromptstand stimmt überein. Bei einigen
+  Seiten weicht der dynamisch erzeugte Kontext ab.
+- Originalrollen, live, exakte Felder 8B zu 9B: `ocr_rules` 34 zu 34,
+  `ocr_llm` 37 zu 39, `paddle_llm` 44 zu 47, `vlm` 49 zu 27, `ocr_vlm` 51 zu 0.
+  8B hat 10/10 gültige Verfahrensseiten, 9B 7/10. Alle drei Ausfälle sind
+  vollständig eingefasste Markdown-JSON-Blöcke. Kein CUDA-OOM, kein
+  Ausgabetokenlimit bei den betroffenen Antworten.
+- Offline-Replay: Die Kontrolle mit unveränderten Rohantworten reproduziert
+  27/72 und 0/72. Entfernen ausschließlich der drei Codeblock-Hüllen und
+  Wiederverarbeitung mit denselben Rasterbildern, Paddle-Belegen und
+  Referenzwerten ergibt `vlm` 55 exakt / 14 falsch / 3 fehlend,
+  exakter F1 78,01 Prozent und 8/18 vollständige Datensätze. Für `ocr_vlm`
+  50 exakt / 9 falsch / 13 fehlend, F1 76,34 Prozent und 7/18 vollständig.
+  Der direkte VLM-Replay erreicht 17/28 exakte Handschriftfelder gegenüber
+  11/28 im 8B-VLM-Live-Lauf. Die Ergebnisse sind eine einzelfallbezogene
+  Diagnose ohne neue Modellinferenz.
+- Offen: JSON-Codeblock-Format im produktiven Pfad separat absichern und
+  anschließend mit frischen Modellantworten auf identischen, breiteren
+  PDF-Stichproben nachprüfen. Laufzeitvergleich mit gleich warmen oder
+  gleich kalten Caches ausführen.
+
+### 07.12.2026 · Lokale Prüf-PDF mit den Modelleingaben
+
+- Auftrag: Gebündelt zeigen, welche Bilder und Texte das Modell erhält.
+  Erstellt wurden die Prüf-PDF unter `software/data/modelleingaben-8b-20261207/`
+  und das lokale Erzeugungsskript
+  `software/.cache/build_8b_model_input_pdf.py`.
+- Quelle: der jüngste 8B-Stichprobenlauf `20261207T094024Z-453bcfab`. Für
+  direktes VLM und OCR+VLM wurden die zwei Bildraster der laufgleichen
+  Prozessorkonfiguration rekonstruiert. Die Textprompts enthalten den
+  OCR-Beleg einschließlich der Namensreihenfolge-Abfrage. Die zwei
+  gespeicherten Paddle-Textzuordnungen sind als Cache-Replay gekennzeichnet.
+- Geprüft: Originalhashes erhalten, Promptprüfsummen und alle neun
+  gespeicherten Eingabetokenzahlen abgeglichen, pixelgleiche Darstellung der
+  beiden Raster von je 1.216 × 832 Pixeln, fünf eindeutige Systemprompts,
+  Seitenbegrenzungen und PDF-Verweise. Die 17 Seiten sind lokal verfügbar.
+  Repräsentative gerenderte Seiten wurden visuell geprüft. Keine neue
+  Modellinferenz und kein automatischer Eingabe-PDF-Export eingebaut.
+
+### 07.12.2026 · Gebündelte strukturierte Teilnehmendenausgaben
+
+- Auftrag: Die fertigen Teilnehmerlisten als eine PDF bereitstellen.
+  Ausgabe: `software/data/teilnehmerausgaben-8b-20261207/teilnehmerausgaben_8b.pdf`.
+  Die Datei bündelt die fünf vorhandenen Ergebnis-PDFs aus den jeweiligen
+  `ergebnis_pdf/`-Ordnern des Laufs `20261207T094024Z-453bcfab`.
+- Geprüft: Zehn PDF-Seiten einschließlich Übersicht, fünf funktionierende
+  Abschnittslinks und pixelgleiche Darstellung aller Ergebnislisten.
+  PDF- und JSON-Quelldateien sind hashgleich. Kein neuer Modelllauf und
+  keine Änderung an der Bachelorarbeit oder am Exportcode.

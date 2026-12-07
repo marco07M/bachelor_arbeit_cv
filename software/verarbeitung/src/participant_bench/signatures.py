@@ -264,7 +264,7 @@ def inspect_signatures(participants: list[Participant], image: Image.Image, mode
                         and None not in row.row_y and 0 <= row.row_y[0] < row.row_y[1] <= 1000
                         and (row.row_y[1] - row.row_y[0]) / 1000 <= config.signature.max_row_height):
                     person.bbox = Box(x0=0, y0=row.row_y[0] / 1000, x1=1, y1=row.row_y[1] / 1000)
-                    location_sources[row.output_index] = "local_vlm"
+                    location_sources[row.output_index] = f"{model.spec.backend}_vlm"
                     person.review_notes.append("Zeilenposition für Signaturprüfung durch VLM geschätzt; Ausschnitt prüfen")
         except Exception as exc:
             location["error"] = f"{type(exc).__name__}: {exc}"
