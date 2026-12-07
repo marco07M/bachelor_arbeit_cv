@@ -28,3 +28,15 @@ Diese Anweisungen gelten für das gesamte Repository.
 Die Übergabedatei ersetzt keine technischen Tests oder auftragsbezogenen
 Anweisungen des Nutzers. Sie dient als dauerhafter Einstieg für spätere Agenten
 und für die Wiederaufnahme nach einem Kontextwechsel.
+
+## Änderungen an der Bachelorarbeit
+
+- Sichere vor jeder Änderung an der schriftlichen Arbeit die aktuelle PDF als
+  Vergleichsstand. Falls sie fehlt oder veraltet ist, baue zuerst die bisherige
+  Fassung separat.
+- Erstelle neben der neuen Lesefassung immer
+  `bachelorarbeit/thesis_aenderungen.pdf` mit sichtbaren Markierungen gegenüber
+  diesem Vergleichsstand. Verwende den [PDF-Vergleich](bachelorarbeit/README.md#änderungsfassung)
+  für Textänderungen. Prüfe Abbildungen und Layout zusätzlich anhand des Diffs
+  und kennzeichne solche Änderungen bei Bedarf auf den betroffenen PDF-Seiten.
+- Prüfe die Markierungen und verlinke die Änderungsfassung in der Abschlussantwort.

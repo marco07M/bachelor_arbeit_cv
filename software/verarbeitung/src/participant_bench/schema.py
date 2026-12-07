@@ -203,6 +203,10 @@ class VisualCellParticipant(PersonRole):
 
 
 class VisualCellPageResponse(StrictModel):
+    training_header: str | None = Field(default=None, description=(
+        "Literal course title and training date lines from the cover or page heading, including their "
+        "printed labels. Preserve line breaks. Null if absent. Exclude attendees and their dates."
+    ))
     name_order: NameOrderDecision | None = None
     identity_headers: list[str | None] = Field(description=(
         "Literal printed headings of the PARTICIPANT-ROW TABLE ONLY, once per physical column, "

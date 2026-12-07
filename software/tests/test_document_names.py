@@ -295,6 +295,10 @@ def test_real_parser_pipeline_passes_only_same_document_context_and_exports_deci
     assert "DOCUMENT_NAME_ORDER_CONTEXT" in requests[1]
     assert "DOCUMENT_NAME_ORDER_CONTEXT" not in requests[2]
     pages = read_jsonl(output / "vlm/extractions.jsonl")
+    export_dir = output / "vlm" / "ergebnis_pdf"
+    bundles = [json.loads(p.with_suffix(".json").read_text(encoding="utf-8")) for p in export_dir.glob("*.pdf")]
+    assert sorted(b["participant_count"] for b in bundles) == [1, 2]
+    assert all(p.name in (output / "report.html").read_text(encoding="utf-8") for p in export_dir.glob("*.pdf"))
     assert [(p["participants"][0]["first_name"]["value"], p["participants"][0]["last_name"]["value"])
             for p in pages] == [("Anna", "Weber"), ("Ben", "Schmidt"), ("Lina", "Berg")]
     with (output / "document_name_orders.csv").open(encoding="utf-8-sig", newline="") as stream:

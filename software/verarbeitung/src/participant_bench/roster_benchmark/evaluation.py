@@ -363,7 +363,8 @@ def evaluate_run(source: Path, reference_file: Path, config, output_root: Path, 
             key_fields=("class_id", "reference_row"), normalize=lambda value, field: normalize(value, field, config.matching),
             source="course_scoped_excel_reference")
         export_analysis(output, analysis, paired, summaries=summary, source=source)
-    render(output, metrics, scope, course_rows, source, columns=columns, matching=config.matching)
+    render(output, metrics, scope, course_rows, source, columns=columns, matching=config.matching,
+           document_ids=document_ids)
     from .detail_report import render_details
 
     render_details(output)

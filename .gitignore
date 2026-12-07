@@ -46,6 +46,8 @@ __pycache__/
 /bachelorarbeit/.tools/
 /bachelorarbeit/build/
 /bachelorarbeit/thesis.pdf
+/bachelorarbeit/thesis_aenderungen.pdf
+/bachelorarbeit/thesis_aenderungen.tmp.pdf
 *.aux
 *.bbl
 *.blg

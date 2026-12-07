@@ -5,7 +5,7 @@ prompt candidates. Rule IDs and evidence limits are documented in
 docs/prompt-design.md. This module has no model, reference-data or I/O imports.
 """
 
-VERSION = "participant-json-v30-budgeted-row-evidence"
+VERSION = "participant-json-v31-training-header-and-row-evidence"
 ASSIGNMENT_VERSION = "ocr-cell-assignment-v25-verified-continuation"
 POSITIONED_ASSIGNMENT_VERSION = "ocr-cell-assignment-v26-verified-continuation-positioned"
 NAME_VERSION = "document-name-order-v5-row-local-evidence"
@@ -99,6 +99,8 @@ cell indices, coordinates, offsets or text from another row/page. Do not correct
 Do not report signature presence or boxes. Raw OCR is retained; do not add page_text."""
 
 VISION = """Use the ORIGINAL supplied image as the evidence, including handwriting and empty cells.
+In training_header copy the course heading and date with their visible labels and line breaks.
+Include a visible attendance-list heading above a course title. Use null when absent or unreadable.
 Read each whole physical attendee row before assigning fields. identity_headers describes ONLY the
 participant-row table, never course-metadata tables, titles, instructions, logos or footers.
 Copy its visible printed column headings once each, left to right, including name, ID, organization,

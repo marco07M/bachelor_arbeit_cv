@@ -23,17 +23,25 @@ INSTRUCTIONS = HYBRID_RULES
 HINT_BYTE_BUDGET = 8192
 
 
+def _readable_hint(value, confidence=None):
+    if confidence is not None and confidence < 0.5:
+        return None
+    if value and not any(c.isalpha() for c in value) and re.search(r"[+)]", value):
+        return None
+    return value
+
+
 def prompt_hints(hints):
     """Keep one compact reading per physical row. Full native evidence remains in the run."""
     if hints.get("version") != VERSION:
         return hints  # Other providers have their own evidence contract.
     if any(row["cells"] for row in hints["rows"]):
         return dict(ocr_rows=[
-            [cell[0] if cell[-1] is None or cell[-1] >= 0.5 else None for cell in row["cells"]]
+            [_readable_hint(cell[0], cell[-1]) for cell in row["cells"]]
             for row in hints["rows"]
         ])
     if hints["table_rows"]:
-        return dict(ocr_table_rows=[[c[3] for c in cells] for _, _, cells in hints["table_rows"]])
+        return dict(ocr_table_rows=[[_readable_hint(c[3]) for c in cells] for _, _, cells in hints["table_rows"]])
     return dict(ocr_text=hints.get("plain_text"))
 
 
@@ -41,7 +49,11 @@ def hybrid_prompt(hints, *, force_compact: bool = False):
     payload = json.dumps(hints, ensure_ascii=False, separators=(",", ":"))
     size = len(payload.encode("utf-8"))
     is_paddle = hints.get("version") == VERSION
-    compact = is_paddle and (force_compact or size > HINT_BYTE_BUDGET)
+    weak_cells = is_paddle and (
+        any(_readable_hint(c[0], c[-1]) != c[0] for row in hints.get("rows", []) for c in row["cells"])
+        or any(_readable_hint(c[3]) != c[3] for _, _, cells in hints.get("table_rows", []) for c in cells)
+    )
+    compact = is_paddle and (weak_cells or force_compact or size > HINT_BYTE_BUDGET)
     if compact:
         payload = json.dumps(prompt_hints(hints), ensure_ascii=False, separators=(",", ":"))
     rules = COMPACT_HYBRID_RULES if compact else INSTRUCTIONS

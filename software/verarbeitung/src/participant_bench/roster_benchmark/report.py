@@ -25,7 +25,8 @@ def detected_basis(count):
             f"{count.get('detected_fields', 0)} / {count.get('reference_fields', 0)} erwartete Felder einbezogen")
 
 
-def render(output, metrics, scope, courses, source, *, columns=None, matching=None):
+def render(output, metrics, scope, courses, source, *, columns=None, matching=None, document_ids=None):
+    from ..document_export import download_section
     summary, field_rows, model_html, field_html, completeness_html, matching_html = [], [], [], [], [], []
     labels = field_labels(columns)
     matching = matching or MatchingConfig()
@@ -142,6 +143,7 @@ th,td{{text-align:left;padding:10px;border-bottom:1px solid #dce4eb;vertical-ali
 .track{{height:6px;background:#e1e9f0;margin-top:6px;width:160px}}.bar{{height:6px;background:#227d9e;display:block}}
 code{{background:#e7eff5;padding:2px 4px}}.scroll{{overflow-x:auto}}
 </style><h1>Teilnehmerlisten: Modellvergleich mit Referenz</h1>{synthetic_notice}{reference_notice}{alignment_notice}
+{download_section(output, {m: (source, m) for m in metrics}, document_ids)}
 {('<p><a href="hybrid_analysis.html">Hybridanalyse: Welche VLM-Felder wurden durch OCR besser oder schlechter?</a></p>' if (output / 'hybrid_analysis.html').is_file() else '')}
 <p>{scope['input_pdfs']} PDF-Dateien · {scope['courses_compared']} Schulungen mit Referenz ·
 {scope['reference_rows_in_scope']} Referenzteilnehmer im Vergleich</p>

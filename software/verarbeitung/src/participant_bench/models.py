@@ -672,9 +672,9 @@ class LocalModel:
                 import torch
                 from transformers import (
                     AutoModelForCausalLM,
+                    AutoModelForImageTextToText,
                     AutoProcessor,
                     AutoTokenizer,
-                    Qwen3VLForConditionalGeneration,
                 )
         except ImportError as exc:
             raise Unavailable("Install model extra: uv sync --locked --extra models") from exc
@@ -726,7 +726,7 @@ class LocalModel:
                     max_pixels=self.spec.max_pixels,
                 )
             with self.progress.activity(f"VLM-Gewichte laden und auf {load_target} verteilen"):
-                self.model = Qwen3VLForConditionalGeneration.from_pretrained(self.spec.path, **kwargs)
+                self.model = AutoModelForImageTextToText.from_pretrained(self.spec.path, **kwargs)
         else:
             with self.progress.activity("Lokalen Sprachmodell-Tokenizer laden"):
                 self.processor = AutoTokenizer.from_pretrained(
@@ -737,7 +737,9 @@ class LocalModel:
         self.model.eval()
         self.sync()
         self.load_seconds = time.perf_counter() - start
-        self.device_map = {str(k): str(v) for k, v in self.model.hf_device_map.items()}
+        device_map = getattr(self.model, "hf_device_map", None)
+        # Transformers 5 can skip Accelerate dispatch when the model uses one device.
+        self.device_map = {str(k): str(v) for k, v in (device_map or {"": self.model.device}).items()}
         self.parameter_devices = {}
         for parameter in self.model.parameters():
             device = str(parameter.device)
@@ -792,8 +794,13 @@ class LocalModel:
                         "content": [{"type": "image", "image": image}, {"type": "text", "text": text}],
                     },
                 ]
+                vision_config = getattr(self.model, "config", None)
+                template_options = {"enable_thinking": False} if (
+                    getattr(vision_config, "model_type", None) == "qwen3_5"
+                ) else {}
                 inputs = self.processor.apply_chat_template(
-                    messages, tokenize=True, add_generation_prompt=True, return_dict=True, return_tensors="pt"
+                    messages, tokenize=True, add_generation_prompt=True, return_dict=True,
+                    return_tensors="pt", **template_options,
                 )
             else:
                 messages = [{"role": "system", "content": system}, {"role": "user", "content": text}]
@@ -1055,6 +1062,7 @@ class LocalModel:
                             contexts[meta["document_id"]] = column_audit["column_context"]
                         self.visual_column_context = contexts
                     record["page_text"] = page_text
+                    record["training_header"] = column_audit.pop("training_header", None)
                     record["text_fallback"] = not parsed
                     record["field_warnings"] = warnings
                     record["identity_column_assignment"] = column_audit

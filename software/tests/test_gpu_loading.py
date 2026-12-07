@@ -120,6 +120,23 @@ def test_paired_profiles_select_8b_text_and_vision_for_the_same_methods(filename
         assert getattr(text, key) == getattr(config.models["vlm"], key)
 
 
+def test_qwen35_profile_pairs_text_and_vision_on_one_checkpoint():
+    baseline = load_config(Path("configs/benchmark-five-8b.yaml"))
+    config = load_config(Path("configs/benchmark-qwen35-9b.yaml"))
+    assert config.methods == baseline.methods
+    assert config.structures == baseline.structures
+    assert not config.main_comparison
+    text = config.models["ocr_llm"]
+    for method in ("ocr_llm", "vlm", "ocr_vlm"):
+        candidate = config.models[method]
+        previous = baseline.models[method]
+        assert candidate.repo == "Qwen/Qwen3.5-9B"
+        assert (candidate.revision, candidate.path) == (text.revision, text.path)
+        assert candidate == previous.model_copy(update={
+            "repo": text.repo, "revision": text.revision, "path": text.path,
+        })
+
+
 @pytest.mark.parametrize("filename", [
     "local.yaml", "imported.yaml", "benchmark-unlimited.yaml", "ocr-sparse.yaml",
     "unlimited-ocr-llm.yaml", "paddle-structure.yaml", "docling.yaml", "structure-models.yaml",

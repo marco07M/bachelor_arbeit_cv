@@ -2,7 +2,7 @@
 \chapter{Ergebnisse und Analyse}
 \label{chap:ergebnisse}
 
-Dieses Kapitel präsentiert die im Repository reproduzierbar vorliegenden empirischen Ergebnisse der durchgeführten Entwicklungs-, Diagnose- und Ablationsläufe. Gemäß den wissenschaftlichen Grundsätzen dieser Arbeit werden ausschließlich real gemessene und durch Prüfartefakte belegte Zahlen berichtet. Sämtliche bisher ausgewerteten realen Unternehmensdokumente wurden im Rahmen der iterativen Fehleranalyse und Pipeline-Optimierung gesichtet und stellen daher methodisch \textbf{Entwicklungsdaten} (\texttt{phase: development}) dar. Für die noch ausstehenden konfirmatorischen Läufe auf der unabhängigen Pilot- und Teststichprobe sowie die empirische Kostenmessung sind an den entsprechenden Stellen strukturierte Platzhalter mit Verweis auf die ausführbaren Framework-Befehle ausgewiesen.
+Dieses Kapitel berichtet die empirischen Ergebnisse der lokalen Entwicklungs-, Diagnose- und Ablationsläufe. Hinzu kommt der separat ausgewertete Firmen-\ac{api}-Versuch, dessen Messwerte dem Projektaudit entnommen sind (Abschnitt~\ref{sec:ergebnisse-firmen-api}). Die bisher untersuchten Unternehmensdokumente wurden bereits zur Fehleranalyse oder Pipeline-Optimierung gesichtet und werden deshalb als \textbf{Entwicklungsdaten} eingeordnet. Für die ausstehenden konfirmatorischen Läufe auf der unabhängigen Pilot- und Teststichprobe sowie die empirische Kostenmessung sind an den entsprechenden Stellen die ausführbaren Framework-Befehle angegeben.
 
 \section{Ergebnisse der Extraktionsqualität}
 \label{sec:ergebnisse-qualitaet}
@@ -220,6 +220,69 @@ Auf vier visuell gesichteten Originalseiten sind $34$ Referenzpersonen unabhäng
 Der ältere Docling-Vergleich besitzt einen eigenen Umfang von einem PDF mit $72$ Referenzfeldern. Seine passende Archivkopie wurde über die gespeicherte Prüfsumme verifiziert; $16$ von $18$ Referenzzeilen stehen im neueren Snapshot an anderer Position. Die Dokumentprüfung verwendet deshalb eindeutige Personenanker statt gleicher Zeilennummern. Von $17$ fehlenden Docling-Feldern sind acht dokumentbedingt, acht unbekannt und eines mit einem Referenz-/Matchinghinweis versehen. Diese separate Datenbasis wird nicht mit dem Zehndokumentlauf zu einer Verfahrensrangfolge gepoolt.
 
 Die neuen Berichte enthalten die Referenz-/Vorhersagepaare, einzelne ANLS-Beiträge, Zeilenentscheidungen, Originalbelege und Versionsbindungen. Der reproduzierbare Analyseordner heißt \path{wissenschaftliche-validitaet-20261117-v3}; die zugehörigen lokalen Prüfprotokolle liegen unter \path{software/data/scientific-validity-20261117/}. Die dortigen Falldaten sind vertraulich. Nicht verfügbare technische Messungen bleiben ausdrücklich offen.
+
+\section{Entwicklungsversuch über die Firmen-API}
+\label{sec:ergebnisse-firmen-api}
+
+\subsection{Laufkonfiguration und technische Verarbeitung}
+
+Der archivierte Versuch vom 12.~November 2026 verarbeitete zehn verschiedene Teilnehmerlisten mit jeweils zwei Seiten über den in Abschnitt~\ref{sec:umsetzung-datenschutz-api} beschriebenen Zugang. Das Audit vom 7.~Dezember 2026 dokumentiert den Extraktionslauf \texttt{20261112T083033Z-ef379ba3} und den Referenzvergleich \texttt{20261112T083621Z-ba57e8ba}. Laut Audit stimmen die Prüfsummen von Manifest, Extraktionen, Quellzusammenfassung und Referenzsnapshot mit der gespeicherten Vergleichsidentität überein~\cite{ProjektAudit2026Gate}.
+
+Der Versuch nutzte ausschließlich die direkte Bildauswertung. GATE erhielt die Anforderung \texttt{gemini-4-argon} und meldete \texttt{google/gemini-4-argon}. Die gespeicherten Kennungen bezeichnen die Auswahl beim Dienst. Ein unveränderlicher Stand der Modellgewichte ist im Lauf nicht nachgewiesen. Der Adapter übermittelt standardmäßig weder einen Seed noch eine Temperatur. Die Seiten wurden lokal mit $220$~dpi gerendert, für die Übertragung auf höchstens $1\,048\,576$~Pixel begrenzt und mit einem Ausgabelimit von $8\,192$~Tokens verarbeitet. Alle Seitenanfragen verwendeten die Promptversion \nolinkurl{participant-json-v26-roster-header-scope} und denselben Systemprompt-Hash. Die automatische OCR-basierte Ausrichtung war deaktiviert. Im Lauf erfolgte kein OCR-Aufruf. Die gespeicherte Konfiguration nennt OpenCV als Backend für die Signaturprüfung und deaktiviert zusätzliche VLM-Signaturdetailabfragen. Für Unterschriften lag keine Bewertungsreferenz vor~\cite{ProjektAudit2026Gate}.
+
+Alle $20$~Seiten lieferten formal gültige Antworten. Neun Seiten erhielten den Status \texttt{success}, elf den Status \texttt{partial}, weil Felder unbekannt oder prüfpflichtig blieben. Die $20$~Modellanfragen nutzten ein gemeinsames OAuth-Token. Es gab weder Wiederholungen noch Antworten am Ausgabelimit. Der Dienst meldete insgesamt $73\,290$ Eingabe- und $19\,670$ Ausgabetokens. Der Lauf dauerte einschließlich Vorbereitung $348{,}34$~s. Auf die Methode entfielen $336{,}92$~s, der Median der Seitenverarbeitungszeit lag bei $15{,}19$~s. Die beobachteten Zeiten schließen Netzwerk- und Dienstlatenzen ein. Für die entfernte Hardware und die Abrechnung lagen keine Messdaten vor~\cite{ProjektAudit2026Gate}.
+
+\subsection{Feld- und Teilnehmerqualität}
+
+Die Kursreferenz enthielt $170$~Personen aus elf Kursen. Die zehn Kurse mit Eingabe-PDFs umfassten $155$~Referenzpersonen. Bewertet wurden die vier Textfelder Vorname, Nachname, Benutzer-ID und Organisation. Damit umfasst der Referenznenner $R = 620$~Felder. Die Kurskennung diente ausschließlich der Gruppierung. Die Bewertung umfasst $P = 480$ bewertbare Ausgabefelder. Tabelle~\ref{tab:gate-ansichten} stellt die wissenschaftliche Originalrollenbewertung der Standardansicht mit erlaubtem Namens-Swap gegenüber. Beide Ansichten beruhen auf denselben erzeugten Datensätzen. Bei konservativer Paarung mit erlaubtem Namens-Swap ergibt sich ergänzend ein Levenshtein-Feld-$F_1$ von $81{,}11\,\%$ (Abschnitt~\ref{subsec:matching-bootstrap})~\cite{ProjektAudit2026Gate}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Feldmetriken des archivierten Firmen-API-Laufs in den beiden Bewertungsansichten. Quelle: Projektaudit~\cite{ProjektAudit2026Gate}.}
+  \label{tab:gate-ansichten}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X rr@{}}
+    \toprule
+    Kennzahl & Originalrollen & Namens-Swap \\
+    \midrule
+    Exakte Felder nach Normalisierung & 425 & 427 \\
+    Exakter Feld-Recall & 68{,}55\,\% & 68{,}87\,\% \\
+    Exakte Feld-Precision & 88{,}54\,\% & 88{,}96\,\% \\
+    Exakter Feld-$F_1$ & 77{,}27\,\% & 77{,}64\,\% \\
+    Levenshtein-Feld-$F_1$ & 81{,}82\,\% & 82{,}17\,\% \\
+    Falsch befüllte Referenzfelder & 35 & 33 \\
+    Fehlende Referenzfelder & 160 & 160 \\
+    Zusätzliche Ausgabefelder & 20 & 20 \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+In der Originalrollenansicht treffen Vornamen und Nachnamen wesentlich häufiger exakt als Benutzer-ID und Organisation (Tabelle~\ref{tab:gate-felder}). Bei Benutzer-IDs stimmen vor der Normalisierung nur drei Zeichenfolgen exakt überein, nach der Normalisierung sind es $73$. Der Versuch ignoriert bei rein numerischen IDs führende Nullen. Über alle Textfelder bleiben ohne Normalisierung $353/620$ Zeichenfolgen exakt ($56{,}94\,\%$). Die normalisierte Trefferquote beschreibt damit die Übereinstimmung gemäß den Bewertungsregeln~\cite{ProjektAudit2026Gate}.
+
+\begin{table}[htbp]
+  \centering
+  \caption{Feldbilanz des Firmen-API-Laufs in Originalrollen. Je Feldtyp liegen $155$~Referenzwerte vor. Exakte Treffer beziehen sich auf die normalisierten Werte. Quelle: Projektaudit~\cite{ProjektAudit2026Gate}.}
+  \label{tab:gate-felder}
+  \begin{tabularx}{\linewidth}{@{}>{\raggedright\arraybackslash}X rrrrr@{}}
+    \toprule
+    Feld & Exakt & Falsch & Fehlend & Zusätzlich & Exakter Recall \\
+    \midrule
+    Vorname & 152 & 3 & 0 & 7 & 98{,}06\,\% \\
+    Nachname & 145 & 10 & 0 & 7 & 93{,}55\,\% \\
+    Benutzer-ID & 73 & 2 & 80 & 3 & 47{,}10\,\% \\
+    Organisation & 55 & 20 & 80 & 3 & 35{,}48\,\% \\
+    \midrule
+    Gesamt & 425 & 35 & 160 & 20 & 68{,}55\,\% \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+Von $162$ ausgegebenen Datensätzen ordnet das Best-Fit-Verfahren $155$ jeweils einer Referenzperson zu. Sieben Ausgaben bleiben zusätzlich. $81$~Paare weisen geringe Ähnlichkeit auf und $109$~Ausgabezeilen sind zur Prüfung markiert. Bei $53/155$~Referenzpersonen ($34{,}19\,\%$) stimmen alle vier Textfelder nach Normalisierung exakt. Das strengere Referenzkriterium für den Teilnehmer-Recall erfüllen $73/155$~Personen ($47{,}10\,\%$). Die vollständige Best-Fit-Paarung beschreibt die Abdeckung der Referenz im Matching. Die beiden strengeren Kennzahlen erfassen die Qualität der zugeordneten Datensätze~\cite{ProjektAudit2026Gate}.
+
+\subsection{Folgeseiten und Aussagegrenzen}
+
+Auf den ersten Seiten wurden $88$~Datensätze ausgegeben, davon hatten jeweils $78$ einen ausgefüllten ID- bzw.\ Organisationswert. Auf den zweiten Seiten blieben diese beiden Felder in allen $74$ ausgegebenen Zeilen unbekannt. Die Zahl der unbefüllten Felder in der Ausgabe schließt zusätzliche Zeilen ohne Referenzpaar ein. Die archivierte Fehleranalyse ordnet die $160$ fehlenden Referenzfelder der Spaltenzuordnung (\texttt{column\_mapping}) zu. Die Diagnosen enthalten $168$~Hinweise auf fehlende oder mehrdeutige Spaltenüberschriften. Zusammen mit der Feldbilanz weist dies auf einen Engpass der Spaltenzuordnung auf Folgeseiten hin. Welche Referenzwerte auf den PDFs tatsächlich vorhanden und lesbar waren, erfordert eine unabhängige Seitenannotation. Auch die zusätzlichen Ausgaben sind zunächst Abweichungen gegenüber der Kursreferenz~\cite{ProjektAudit2026Gate}.
+
+Die Ergebnisse sind aufgrund der Vorverwendung der zehn Listen deskriptiv. Für eine belastbare Schätzung der Handschriftgenauigkeit, Konfidenzintervalle oder eine Rangfolge gegenüber den lokalen Verfahren reichen die gespeicherten Daten dieses Versuchs nicht aus. Ein kontrollierter Vergleich erfordert übereinstimmende PDF- und Eingabebildprüfsummen, einen dokumentierten Prompt- und Codestand sowie dieselben Bewertungsansichten. Die archivierten Token- und Laufzeitzahlen erlauben ohne Abrechnungsdaten und Kostensätze keine Schätzung von Eurokosten oder Einsparungen~\cite{ProjektAudit2026Gate}.
 
 \section{Analyse der Laufzeit- und Ressourceneffizienz}
 \label{sec:ergebnisse-effizienz}

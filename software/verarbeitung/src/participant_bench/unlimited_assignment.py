@@ -479,7 +479,7 @@ def assign_pages(pages, method_dir, config, progress, factory, persist=lambda: N
                         for cell in row.get("native_cells", [])]
             if (raw.get("assignment", {}).get("complete") and
                     raw["assignment"].get("prompt_version") == prompt_version and
-                    (method != "paddle_llm" or raw["assignment"].get("row_recovery_version") == 1)):
+                    (method != "paddle_llm" or raw["assignment"].get("row_recovery_version") == 2)):
                 name_orders.restore(page, raw)
                 continue
             started = time.perf_counter()
@@ -604,7 +604,8 @@ def assign_pages(pages, method_dir, config, progress, factory, persist=lambda: N
                     return True
                 people, proofs, notes = ground_response(parsed, rows, trusted_headers=not structure,
                                                         source_label=method, field_validator=validator,
-                                                        require_name=name_hint is not None)
+                                                        require_name=name_hint is not None and
+                                                        "personnel_number" not in validation_bands)
                 mark_recovered(people, proofs, recovered, rows)
                 record["participants_after_literal_grounding"] = [p.model_dump() for p in people]
                 if structure:
@@ -629,7 +630,7 @@ def assign_pages(pages, method_dir, config, progress, factory, persist=lambda: N
                               position_context_origin="headings" if previous_bands else None,
                               continuation_candidates=candidates)
                 if method == "paddle_llm":
-                    record["row_recovery_version"] = 1
+                    record["row_recovery_version"] = 2
                 record["ambiguous_fields"] = ambiguous_fields
                 if not cached:
                     write_json(cache, dict(answer=answer, metadata=metadata))

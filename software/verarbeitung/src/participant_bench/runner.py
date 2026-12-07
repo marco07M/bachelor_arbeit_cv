@@ -1,6 +1,5 @@
 import copy
 import gc
-import importlib.metadata
 import json
 import threading
 import time
@@ -14,7 +13,7 @@ import yaml
 from PIL import Image
 
 from .config import STRUCTURE_METHODS, VISION_METHODS, structure_settings
-from .doctor import environment
+from .doctor import environment, package_versions
 from .document_names import DocumentNameOrders
 from .evaluation import evaluate_groups
 from .io import digest, file_hash, read_json, read_jsonl, write_csv, write_json, write_jsonl
@@ -242,7 +241,7 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
             "scope": scope,
             "split": split,
             "ground_truth": file_hash(truth_path) if truth_path else None,
-            "packages": {d.metadata["Name"]: d.version for d in importlib.metadata.distributions()},
+            "packages": package_versions(),
         }
     )
     if resume and read_json(output / "identity.json")["fingerprint"] != identity:
@@ -977,6 +976,11 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
             "resume_reused_pages": sum(r.page_id in cached for r in page_results),
         }
         results[method] = page_results
+        if summaries[method]["output_kind"] == "structured":
+            from .document_export import export_documents
+
+            summaries[method]["document_export"] = export_documents(
+                output, method, page_results, prepared_pages, raw_records)
         progress.log(f"{method} abgeschlossen: {summaries[method]['status']}; "
                      f"{valid_pages}/{len(page_results)} Seiten mit gültiger Ausgabe, "
                      f"{len(output_participants)} Einträge; {summaries[method]['actual_method_wall_seconds']:.1f}s")

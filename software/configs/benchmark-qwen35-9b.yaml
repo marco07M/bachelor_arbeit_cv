@@ -1,0 +1,25 @@
+# Explicit comparison with benchmark-five-8b.yaml using one shared checkpoint.
+extends: benchmark-five-8b.yaml
+models:
+  ocr_llm:
+    <<: &qwen35
+      repo: Qwen/Qwen3.5-9B
+      revision: c202236235762e1c871ad0ccb60c8ee5ba337b9a
+      path: models/qwen3.5-9b
+      dtype: bfloat16
+      quantization: int8
+      attention: sdpa_repeated_kv
+      device: cuda
+      gpu_memory_gib: 11
+      cpu_memory_gib: 32
+      max_input_tokens: 12000
+      max_new_tokens: 8192
+      do_sample: false
+      warmup: true
+    prefill_chunk_size: 1024
+    preserve_partial_fields: true
+    ocr_row_selection: pattern
+  vlm:
+    <<: *qwen35
+    min_pixels: 65536
+    max_pixels: 1048576

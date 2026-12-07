@@ -1,12 +1,53 @@
 # Projektstand und Übergabe für folgende Agenten
 
-Zuletzt aktualisiert: **2026-11-24** (Europe/Berlin).
+Zuletzt aktualisiert: **2026-12-07** (Europe/Berlin).
 
 Diese Datei auf Wunsch des Nutzers bei Änderungen fortschreiben. Einstieg und
 Pflegepflicht stehen in [AGENTS.md](AGENTS.md). Sie ist die zentrale Übergabe,
 auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
 
 ## Aktueller Stand
+
+### Firmen-API in der Bachelorarbeit (07.12.)
+
+- Die Bachelorarbeit enthält in Abschnitt 4.8 die Implementierung des
+  GATE-Zugangs und in Abschnitt 5.4 den historischen API-VLM-Versuch auf zehn
+  Listen. Die Originalrollen-Auswertung aus dem vorgelegten Projektaudit nennt
+  $20/20$ formal gültige Seitenantworten, $81{,}82\,\%$ Levenshtein-Feld-$F_1$
+  und $53/155$ vollständig korrekte Vierfelddatensätze. Rohartefakte des
+  Versuchs sind in diesem Checkout nicht vorhanden.
+- Der lokale PDF-Neubau mit 87 Seiten und die visuelle Satzprüfung sind
+  abgeschlossen. Ein kontrollierter Vergleich mit lokalen Verfahren sowie
+  unabhängige Finaltestwerte und reale Eurokosten bleiben offen.
+- Die separate `bachelorarbeit/thesis_aenderungen.pdf` markiert die
+  Änderungen gegenüber dem 85-seitigen Stand aus `8ec6dd1`. Künftig bei
+  jeder Überarbeitung der Arbeit den vorherigen PDF-Stand sichern und eine
+  markierte Fassung mitliefern. Die Regel steht in `AGENTS.md`.
+
+### Separater Qwen3.5-9B-Test (07.12.)
+
+- Implementiert und über `software/start_testframework_qwen35.cmd` explizit
+  wählbar. `ocr_llm`, `paddle_llm`, `vlm` und `ocr_vlm` verwenden eine gemeinsame
+  fest versionierte Modellbasis. Der Starter ergänzt Transformers 5.12 für den
+  Versuch und verwendet die PyTorch-/CUDA-Installation der vorhandenen `.venv`.
+- Getestet sind CMD-Eingabeprüfung, Konfigurationsparität mit dem 8B-Profil und
+  CUDA-INT8-Generierung für Text und Bild mit verkleinertem Qwen3.5-Testcheckpoint
+  und den originalen Prozessordateien. Die Messung mit vollen 9B-Gewichten auf
+  den Referenz-PDFs ist noch offen.
+
+### Teilnehmerzeilen und druckbare Dokumentergebnisse (01.12.)
+
+- Implementiert und standardmäßig aktiv ist der dokumentweise PDF-/JSON-Export in
+  `<Lauf>/<Verfahren>/ergebnis_pdf/`. Die Daten kommen aus dem jeweiligen
+  Extraktionsverfahren. Die Quellseiten der Dokumentmetadaten und die
+  ursprüngliche Lesung einer normalisierten Q-ID stehen im Ergebnis-JSON.
+- Die OCR-Zeilenrettung berücksichtigt teilweise lesbare und benachbarte
+  Tabellenzeilen. Unsichere Paddle-Hinweise und Widersprüche zwischen visueller
+  Namenszelle und semantischer Lesung erhalten gesonderte Behandlung.
+- Synthetischer Drucktest mit 75 Zeilen, fünf Seiten, wiederholten Überschriften,
+  Umlauten und möglichen Doppeleinträgen geprüft. Der Referenzvergleich für den
+  neuen 8B-Lauf `20261201T105809Z-fc0461ab` und die abschließende Testsuite
+  sind in Arbeit. Messwerte und Grenzen stehen im Protokoll unten.
 
 ### Vollständiger 10-PDF-GPU-Benchmark (Commit `640275a`), OOM-/Crop-Nachbesserung & Browserprüfung (24.11.)
 
@@ -4073,3 +4114,75 @@ auf die dort datierten Stände.
 - Datenschutzprüfung: Automatischer Diff-Abgleich über `107` hinzugefügte LaTeX-Zeilen gegen `588` normalisierte Referenz-Tokens aus `143754Completions.xlsx` ohne Befund (`0` Treffer); verwendet werden ausschließlich fiktive Analogbeispiele (`Testperson A/B/C`, `00123456`/`Q123456`/`Q987654`, `AB-12`, `XY-123`).
 - Build & Visuelle Prüfung: `bachelorarbeit/build.ps1` (Standard-Sandbox) beendet mit Exitcode `0` (**85 Seiten**, `0 Overfull \hbox`, `0 Underfull \hbox`, `0` unaufgelöste Referenzen/Zitate, `0` BibTeX-Warnungen); geänderte Seiten (`3`, `5`, `50`, `59`--`61`, `64`, `66`, `68`, `73`, `84`) gerendert und visuell geprüft.
 - Verbleibende `\TODO`-Platzhalter in `05_ergebnisse.tex`: ungesehener Pilot-/Finaltest ($30$--$50$ Listen), unabhängige Dokument-/Seiten-/Zweitannotationen sowie reale BMW-Prozesskostenmessungen.
+
+### 07.12.2026 · Qwen3.5-9B als lokales Vergleichsprofil
+
+- Auftrag: Separaten lokalen Modelltest mit eigener Start-CMD erstellen.
+- Geändert: `software/start_testframework_qwen35.cmd`,
+  `software/configs/benchmark-qwen35-9b.yaml`, `software/testframework/README.md`,
+  `software/tests/test_gpu_loading.py` sowie `models.py`, `doctor.py` und
+  `runner.py` unter `software/verarbeitung/src/participant_bench/`.
+- Zweck: Dieselbe Revision `c202236235762e1c871ad0ccb60c8ee5ba337b9a` für
+  Textzuordnung und Bildextraktion im Fünf-Verfahren-Benchmark, einschließlich
+  Regelbaseline. Der lokale Bildlader wählt die Modellklasse anhand des
+  Checkpoints und deaktiviert Thinking im Bildprompt. Der Umgebungsbericht und
+  die Laufidentität erfassen die tatsächlich importierte Paketversion auch bei
+  einer `uv`-Überlagerung. Der 8B-Vergleich ist per gleicher Dokumentzahl und
+  gleichem Seed reproduzierbar.
+- Geprüft: `--pruefen` und `--help` der neuen CMD, 58 gezielte Pytest-Tests,
+  Ruff und `git diff --check` erfolgreich. Im lokalen Volltest 1.134 bestanden,
+  ein Fehler in der vorhandenen Signatur-Nachprüfung (`KeyError: document_id`
+  beim PDF-Export). GPU-Probe mit verkleinertem Testcheckpoint und originalem
+  Tokenizer/Bildprozessor erfolgreich für `Qwen3_5ForCausalLM` (auch mit
+  abschnittsweiser Vorverarbeitung) und `Qwen3_5ForConditionalGeneration`, beide
+  unter Transformers 5.12 und LLM.int8 auf `cuda:0`.
+- Offen: Der Download der rund 19,3 GB Originalgewichte stockte bei Hugging
+  Face trotz Wiederaufnahme über HTTP und Xet. Teilstücke liegen im lokalen
+  Modellordner. Transformers 5.12 ist lokal verfügbar. Als Nächstes
+  `start_testframework_qwen35.cmd --setup` fortsetzen. Nach verifiziertem
+  Download den Qwen3.5-Starter und `start_testframework_5.cmd` auf derselben
+  PDF-Stichprobe für einen realen Qualitäts- und Laufzeitvergleich auswerten.
+
+### 07.12.2026 · API-Anbindung und historische GATE-Ergebnisse in der Bachelorarbeit
+
+- Auftrag: Die gelieferte API-Audit-Zusammenfassung in die Bachelorarbeit
+  einarbeiten. Geändert in `bachelorarbeit/` sind die Kapitel 01 und 03 bis 07,
+  `frontmatter/kurzfassung.tex`, `frontmatter/abstract.tex`,
+  `verified_sources.bib` und `BUILDSTATUS.md`. `thesis.pdf` wurde lokal
+  neu gebaut. Die Änderungen betreffen die Arbeit und ihre Dokumentation.
+- Der Text unterscheidet implementierte Schnittstelle, archivierte
+  Laufkonfiguration, technischen Erfolg und Extraktionsqualität. Berichtet
+  werden Originalrollen und Namensswap-Sensitivität, Feld- und
+  Teilnehmerkennzahlen, Folgeseitenfehler und die Reichweite des
+  Entwicklungsversuchs. Der Lauf `20261112T083033Z-ef379ba3` und der
+  Vergleich `20261112T083621Z-ba57e8ba` sind über das interne Audit belegt.
+- Geprüft: Feldbilanzen und exakte Metriken nachgerechnet, keine
+  Referenznamen/-IDs im hinzugefügten LaTeX-Text, `git diff --check`
+  erfolgreich. TinyTeX-Build mit erweitertem Pfadzugriff erfolgreich.
+  87 Seiten, keine über- oder untervollen Boxen oder aufzulösenden
+  Zitate/Verweise. Neu gesetzte Seiten und Übergänge gerendert und
+  visuell geprüft. Projekt-PDF und geprüfte Build-PDF sind hashgleich.
+- Offen: Historische Rohartefakte für eine unabhängige Reproduktion ins
+  interne Arbeitsumfeld übernehmen, sofern verfügbar. Für einen belastbaren
+  Vergleich mit lokalen Verfahren Eingabebilder, Prompt-/Codestand und
+  Bewertungsansicht kontrollieren. Experimentelle Freigabe und Kosten bleiben
+  außerhalb des vorliegenden Entwicklungsnachweises.
+
+### 07.12.2026 · Markierte PDF-Fassung der Bachelorarbeit
+
+- Auftrag: Die API-Überarbeitung als separate PDF mit Änderungsmarkierungen
+  liefern und dieses Vorgehen dauerhaft festlegen. Geändert wurden
+  `AGENTS.md`, `.gitignore`, `bachelorarbeit/README.md`,
+  `bachelorarbeit/BUILDSTATUS.md` und der neue lokale PDF-Vergleich
+  `bachelorarbeit/mark_thesis_changes.py`.
+- Die Ausgangsfassung aus Git-Stand `8ec6dd1` wurde separat gebaut. Die
+  erzeugte `bachelorarbeit/thesis_aenderungen.pdf` umfasst 106 Seiten.
+  Sie enthält die Legende, 87 aktuelle Seiten (23 mit gelber Markierung)
+  und 18 Auszüge der vorherigen Fassung mit roten Durchstreichungen.
+- Geprüft wurden Seitenzählung, Übereinstimmung der Lesefassung mit dem
+  aktuellen Teil der Vergleichs-PDF, Verweisziele und gerenderte Seiten.
+  Ruff und `git diff --check` erfolgreich.
+- Die Dokumentationsregel ist für künftige Überarbeitungen aktiv. Vor Beginn
+  jeweils die aktuelle Lesefassung als Vergleichsstand sichern und nach
+  dem Neubau Textmarkierungen sowie bei Bedarf sichtbare Änderungen an
+  Layout und Abbildungen prüfen.

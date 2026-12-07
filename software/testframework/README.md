@@ -13,12 +13,37 @@ Stichprobe lässt sich mit `--extraction-config configs/benchmark-five-vlm8b.yam
 das frühere 4B-Text-/8B-Bildprofil auswählen, mit
 `--extraction-config configs/benchmark-five.yaml` das 4B-Modellpaar.
 
+Für einen Vergleich mit **Qwen3.5-9B** gibt es den separaten Starter
+[`start_testframework_qwen35.cmd`](../start_testframework_qwen35.cmd).
+Er verwendet denselben fest versionierten Checkpoint für die OCR-Textverfahren
+(`ocr_llm`, `paddle_llm`) und die Bildverfahren (`vlm`, `ocr_vlm`).
+`ocr_rules` läuft als Vergleichsbasis mit.
+
+```bat
+start_testframework_qwen35.cmd --setup
+start_testframework_qwen35.cmd --documents 1 --sample-seed 42
+start_testframework_5.cmd --documents 1 --sample-seed 42
+```
+
+`--setup` installiert einmalig Transformers 5.12 für diesen Starter und lädt
+die öffentlichen Modellgewichte (rund 19,3 GB). Die vorhandene `.venv` liefert
+weiterhin PyTorch und CUDA. Die beiden Testaufrufe arbeiten lokal und erzeugen
+je einen HTML-Bericht unter `testframework/ergebnisse/`. Bei identischem
+PDF-Bestand ziehen sie mit demselben Seed dieselbe PDF. Ein Doppelklick auf
+die Qwen3.5-CMD fragt wie gewohnt nach der PDF-Anzahl.
+
 Neue Berichte verlinken [Handschrift vs. Maschinenschrift](../docs/schriftart.md#analyseseite-handschrift-vs-maschinenschrift):
 Feldverteilung, Qualität und Fehleranteile nach GT-Teilnehmer-Schriftart, mit
 Diagrammen und Filtern für Verfahren, Feld, Dokument und h/m/g/unklassifiziert.
 Unabhängig geprüfter Dokumentinhalt bleibt eine separate Bewertungsgrundlage.
 
 ## Teilnehmerprüfung und Vergleichs-IDs
+
+Unter **Ergebnis-PDFs und Dokumentmetadaten** öffnen die Download-Links im
+Dashboard den druckbaren Teilnehmerbericht und das zugehörige Extraktions-JSON.
+Beide liegen im Quelllauf unter `<Verfahren>/ergebnis_pdf/`. Beim Weitergeben
+einer einzelnen Teilnehmerübersicht genügt das PDF. Für das lokale HTML-Dashboard
+mit funktionierenden Downloads wird auch der Quelllauf benötigt.
 
 Bei neuen Vergleichen entfernt `matching.strip_numeric_q_prefix` ein einzelnes
 großes Q unmittelbar vor einer vollständigen Ziffernfolge. Anschließend gilt die

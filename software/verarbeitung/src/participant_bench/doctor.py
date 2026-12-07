@@ -7,6 +7,14 @@ from pathlib import Path
 import psutil
 
 
+def package_versions():
+    versions = {}
+    for distribution in importlib.metadata.distributions():
+        # uv overlays precede the base environment on the import path.
+        versions.setdefault(distribution.metadata["Name"], distribution.version)
+    return versions
+
+
 def tesseract_command(config) -> str:
     if config.ocr.command != "auto":
         return config.ocr.command
@@ -32,7 +40,7 @@ def environment(config, check_torch=True):
         "ram_available_bytes": memory.available,
         "disk_total_bytes": disk.total,
         "disk_free_bytes": disk.free,
-        "packages": {d.metadata["Name"]: d.version for d in importlib.metadata.distributions()},
+        "packages": package_versions(),
         "warnings": [],
         "gpu": [],
         "backend": "not checked",

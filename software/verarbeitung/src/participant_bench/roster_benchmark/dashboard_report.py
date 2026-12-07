@@ -124,6 +124,7 @@ def panel(id, title, content):
 
 
 def render(output, payload):
+    from ..document_export import download_section
     primary = [r for r in payload["overview"] if r.get("mode") == "original_roles"]
     target = output / "report.html"
     legacy = output / "standard_report.html"
@@ -135,6 +136,9 @@ def render(output, payload):
     text += '<noscript><style>.panel[hidden]{display:block!important}.tabs{display:none}</style><p>JavaScript ist deaktiviert; alle Bereiche stehen untereinander.</p></noscript>'
     text += '<header class="hero"><h1>Modellvergleich · Teilnehmerlisten</h1><p class="subtitle">Wissenschaftliche Analyse: Qualität, Vollständigkeit, Fehler und Aufwand auf derselben eingefrorenen Referenz.</p>'
     text += '<div class="good-note"><strong>Primär: unveränderte Namensrollen.</strong> Die Personenpaare bleiben referenzgestützt; dies ist keine referenzunabhängige Identitätsprüfung. Vollständigkeit und Textgenauigkeit erkannter Felder sind getrennte Qualitätsdimensionen.</div></header>'
+    sources = {label: (s["source"], s["method"]) for label, s in payload.get("identity", {}).get("sources", {}).items()
+               if "source" in s and "method" in s}
+    text += download_section(output, sources, payload.get("document_ids"))
     text += (
         '<div class="cards">'
         + "".join(

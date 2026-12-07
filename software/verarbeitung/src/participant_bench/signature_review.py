@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 from PIL import Image
 
+from .document_export import export_documents
 from .io import file_hash, read_json, read_jsonl, write_json, write_jsonl
 from .models import LocalModel, create_model, require_offline, validate_model_environment
 from .progress import Progress
@@ -112,6 +113,7 @@ def recheck_run(source: Path, config, methods=None, output: Path | None = None, 
                 "output_signature_fields": sum(len(page.participants) for page in pages),
                 "output_unknown_signatures": sum(person.signature_present is None for page in pages for person in page.participants),
             }
+            summary[method]["document_export"] = export_documents(output, method, pages, manifest["pages"], raw_records)
         write_json(output / "signature_model_resources.json", model.resources())
     finally:
         if model:

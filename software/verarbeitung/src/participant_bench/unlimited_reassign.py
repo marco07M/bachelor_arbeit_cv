@@ -12,6 +12,7 @@ from PIL import Image
 
 from .column_context import VERSION as COLUMN_CONTEXT_VERSION
 from .column_context import image_boundaries
+from .document_export import export_documents
 from .io import file_hash, read_json, read_jsonl, write_json, write_jsonl
 from .models import create_model
 from .progress import Progress
@@ -93,7 +94,8 @@ def reassign_run(source: Path, config, output: Path | None = None, *, methods=No
         resources = assign_pages(pages, method_dir, config, progress,
                                  lambda: create_model("ocr_llm", config, progress=progress), persist, method=method)
         persist()
-        write_jsonl(method_dir / "raw.jsonl", [read_json(method_dir / f"raw-{page.page_id}.json") for page in pages])
+        raw_records = [read_json(method_dir / f"raw-{page.page_id}.json") for page in pages]
+        write_jsonl(method_dir / "raw.jsonl", raw_records)
         write_json(method_dir / "resources.json", resources)
         summary[method] = dict(
             kind=kind, status=aggregate_status(pages), output_kind="structured",
@@ -103,6 +105,7 @@ def reassign_run(source: Path, config, output: Path | None = None, *, methods=No
             structure_backend=("PP-StructureV3" if method == "paddle_structure" else
                                "TableFormer" if method == "docling" else None),
         )
+        summary[method]["document_export"] = export_documents(output, method, pages, manifest["pages"], raw_records)
     if any(file_hash(source / name) != value for name, value in hashes.items()):
         raise ValueError("Quelllauf hat sich während der Zuordnung verändert")
     write_json(output / "summary.json", summary)

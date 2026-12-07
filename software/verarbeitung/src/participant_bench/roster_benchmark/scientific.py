@@ -671,6 +671,7 @@ def analyze(
         phase=phase,
         observed_phases=sorted(phases),
         documents=len(selected_ids),
+        document_ids=sorted(selected_ids),
         courses=len(courses),
         groups=len({v["dependency_group"] for v in course_info.values()}),
         inference_eligible=inference_eligible,

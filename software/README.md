@@ -33,6 +33,24 @@ aktualisiert. Jeder neue Modelllauf schreibt seinen Bericht nach
 `runs/<Lauf-ID>/report.html`; Vergleiche liegen in
 `testframework/ergebnisse/<Vergleichs-ID>/report.html`.
 
+## Druckbare Teilnehmerübersicht
+
+Nach der Extraktion enthält `runs/<Lauf-ID>/<Verfahren>/ergebnis_pdf/` für
+jedes verarbeitete Dokument eines strukturierten Verfahrens ein PDF und eine
+gleichnamige JSON-Datei. Der HTML-Bericht verlinkt beide unter **Ergebnis-PDFs
+und Dokumentmetadaten**. Die Erzeugung funktioniert auch ohne Referenzliste.
+Die Tabelle folgt der Reihenfolge der Quellseiten und der ausgegebenen Zeilen.
+Unvollständige Einträge und mögliche Doppeleinträge bleiben einzeln sichtbar.
+
+Schulungstitel und Datum stammen aus den OCR-Zeilen, der Bildlesung des
+Dokumentkopfs oder dem Seitentext desselben Verfahrens. Die JSON-Datei nennt
+die Quellseiten und dokumentiert widersprüchliche Kandidaten. Ein einzelnes
+`Q` vor einer Ziffernfolge entfällt in der Ergebnis-ID, führende Nullen bleiben
+erhalten. `original_value` enthält dann die ursprüngliche Lesung. Der
+wissenschaftliche Vergleich verwendet weiterhin die Extraktionen in
+`extractions.jsonl` und seine eigenen Normalisierungsregeln. In
+`summary.json` stehen Anzahl und Dauer der Dokumentexporte pro Verfahren.
+
 ## Wo gehört was hin?
 
 | Ordner | Inhalt |

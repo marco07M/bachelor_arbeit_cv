@@ -7,7 +7,7 @@ from test_roster_benchmark import page, person, prediction, ref, saved_run, writ
 
 from participant_bench.document_names import observed_name_cells
 from participant_bench.field_signals import IDENTITY_REVIEW, field_format_issues, flag_field_formats
-from participant_bench.hybrid import HINT_BYTE_BUDGET, INSTRUCTIONS, VERSION, hybrid_prompt, prompt_hints
+from participant_bench.hybrid import HINT_BYTE_BUDGET, VERSION, hybrid_prompt, prompt_hints
 from participant_bench.identifiers import normalized_user_id
 from participant_bench.roster_benchmark.config import BenchmarkConfig, MatchingConfig, ReferenceConfig
 from participant_bench.roster_benchmark.error_report import source_row_outcomes
@@ -53,10 +53,10 @@ def test_hybrid_prompt_does_not_repeat_native_evidence_or_present_weak_text_as_r
     original = json.dumps(raw)
     assert prompt_hints(raw) == {"ocr_rows": [["2L-30", None]]}
     assert json.dumps(raw) == original
-    assert prompt_hints(dict(raw, rows=[dict(cells=[])])) == {"ocr_table_rows": [["11+"]]}
+    assert prompt_hints(dict(raw, rows=[dict(cells=[])])) == {"ocr_table_rows": [[None]]}
     payload, audit = hybrid_prompt(raw)
-    assert payload == INSTRUCTIONS + json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
-    assert audit["mode"] == "full"
+    assert "11+" not in payload and "2L-30" in payload
+    assert audit["mode"] == "compact_rows"
     large = dict(raw, layout_notes=["ö" * HINT_BYTE_BUDGET])
     payload, audit = hybrid_prompt(large)
     assert audit["mode"] == "compact_rows" and audit["submitted_bytes"] < audit["full_bytes"]

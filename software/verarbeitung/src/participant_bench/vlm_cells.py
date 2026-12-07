@@ -11,6 +11,7 @@ from .field_signals import (
     looks_like_name_not_org,
     looks_like_org_not_id,
     looks_like_schema_echo_headers,
+    plausible_name,
 )
 from .name_parts import classify_name_pair, classify_name_token, infer_column_tiebreaker, split_combined_name
 from .schema import TEXT_FIELDS, TextField, VisualCellPageResponse, VisualPageResponse, VisualParticipant
@@ -317,6 +318,13 @@ def parse_visual_response(raw: str, *, document_context=None, document_id=None,
             for field, choices in name_columns.items():
                 value = row.identity_cells[choices[0]]
                 value = "" if isinstance(value, str) and not value.strip() else value
+                semantic = getattr(row, field)
+                if value and not plausible_name(value) and semantic and plausible_name(semantic):
+                    setattr(person, field, TextField(value=semantic, state="uncertain"))
+                    reason = "Namenszelle und semantische Bildlesung widersprechen sich; Originalzelle prüfen"
+                    person.review_notes.append(f"{field}: {reason}")
+                    warnings.append(dict(output_index=index, field=field, reason=reason))
+                    continue
                 setattr(person, field, TextField(value=value, state=(
                     "uncertain" if value is None else "empty" if value == "" else "read")))
             name_applied_rows.append(index)
@@ -508,4 +516,6 @@ def parse_visual_response(raw: str, *, document_context=None, document_id=None,
                  participant_rows=len(response.participants),
                  name_mapping_applied_rows=name_applied_rows,
                  mapping_provenance=trace, column_context=snapshot)
+    if response.training_header:
+        audit["training_header"] = response.training_header
     return participants, response.page_text, warnings, audit

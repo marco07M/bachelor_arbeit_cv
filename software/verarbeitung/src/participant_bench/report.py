@@ -49,6 +49,7 @@ def cost_scenario(config):
 
 
 def report(output, summary, results, metrics, manifest, costs, *, columns=None):
+    from .document_export import download_section
     from .output_order import document_order, page_key
     from .roster_benchmark.evaluation import identify_course
 
@@ -422,6 +423,7 @@ bleibt der gelesene Seitentext als Fallback zur manuellen Prüfung erhalten.</p>
 <p>{esc(quality)}</p><p>Personenbezogene Inhalte: Bericht bleibt lokal.
 Keine globale Siegerkennzahl. Synthetische Tests belegen keine Qualität auf realen Listen.</p>
 <h2>Ergebnis der Extraktion</h2>{table(overview)}
+{download_section(output, {m: (output, m) for m in summary})}
 <h2>Dokumentweite Zuordnung von Vor- und Nachname</h2>
 <p>Standard ist Nachname zuerst, danach sämtliche Vornamen. Ein eindeutiges Komma trennt die vollständigen
 Namensgruppen; zusammengesetzte Nachnamen bleiben zusammen. Klare getrennte Namensspalten haben Vorrang.

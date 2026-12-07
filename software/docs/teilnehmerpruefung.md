@@ -1,6 +1,6 @@
 # Teilnehmerzeilen und Feldprüfung
 
-Stand 23.11.2026. Die lokale Extraktion verwendet das Seitenbild, die OCR der aktuellen
+Stand 01.12.2026. Die lokale Extraktion verwendet das Seitenbild, die OCR der aktuellen
 Seite und den vorhandenen dokumentweiten Spaltenkontext. Kursreferenzen kommen erst
 in der Auswertung hinzu.
 
@@ -9,9 +9,10 @@ in der Auswertung hinzu.
 Im Lauf `20261120T153834Z-3bc56ca1` scheiterte die OCR-VLM-Generierung auf zwei
 Seiten derselben PDF an GPU-Speichermangel. Die Paddle-Hinweise enthielten native
 Zellen mit Positionen und Konfidenzen sowie zusätzlich die Tabellenrepräsentation.
-Im neuen Prompt bleiben diese räumlichen Hinweise bis 8.192 UTF-8-Bytes vollständig.
-Darüber übergibt die Anwendung eine kompakte Textdarstellung je OCR-Zeile. Zellen
-mit einem bekannten nativen Score unter 0,5 erhalten darin einen Nullplatzhalter.
+Bis 8.192 UTF-8-Bytes bleiben räumliche Hinweise ohne auffällige Zellen vollständig.
+Größere Pakete sowie Pakete mit einem bekannten nativen Score unter 0,5 oder
+Zeichenfolgen ohne Buchstaben, die `+` oder `)` enthalten (etwa `11+`), werden als kompakte OCR-Zeilen übergeben.
+In diesen Zeilen stehen Nullplatzhalter an den betroffenen Zellpositionen.
 Das Bild bleibt vollständig. Rohtexte, Tabellen, Scores, Modellantwort und der
 tatsächlich verwendete Prompt bleiben im jeweiligen Seitenartefakt verfügbar.
 Die Bytegrenze ist eine auf diesem Laptop geprüfte Heuristik. Sie garantiert kein
@@ -20,9 +21,11 @@ festes GPU-Speichermaximum.
 In den beiden OCR-Textverfahren prüft die Nachverarbeitung die Namenszellen einer
 Modellzeile erneut, wenn eine eindeutige Spaltenzuordnung vorliegt. Ein Komma
 oder eine bereits unterstützte Reihenfolge zweier Namen kann die Aufteilung
-begründen. Bei Passagen ohne Modellvorschlag müssen eine numerische ID und beide
-Namen in den jeweiligen Spalten vorkommen. Die Zeile muss zwischen vorhandenen
-Teilnehmervorschlägen liegen. Kontextzeilen und widersprüchliche Mehrfachvorschläge
+begründen. Zwischen Teilnehmervorschlägen derselben Tabelle reicht für eine
+ausgelassene Zeile ein belegter Name mit numerischer ID oder ein Namenspaar
+in zwei eindeutig beschrifteten Spalten. Direkt am Listenrand müssen Name, ID
+und ein zu den benachbarten Zeilen passender vertikaler Abstand vorliegen.
+Kontextzeilen und widersprüchliche Mehrfachvorschläge
 bleiben in der Diagnose. Ergänzte Werte durchlaufen die übliche Belegprüfung.
 
 Die Formatprüfung erhält den Originalwert und setzt auffällige Felder auf

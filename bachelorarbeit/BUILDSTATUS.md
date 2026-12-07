@@ -1,5 +1,40 @@
 # Technischer Buildstand
 
+## Markierte Vergleichsfassung vom 07.12.2026
+
+- Die vorherige 85-seitige Fassung aus Git-Stand `8ec6dd1` wurde separat
+  gebaut und mit der 87-seitigen API-Fassung verglichen. Die Übersicht und
+  18 Auszüge der vorherigen Fassung ergänzen die vollständige aktuelle
+  Fassung zum 106-seitigen Dokument `thesis_aenderungen.pdf`.
+- Neue und umformulierte Textstellen sind gelb hinterlegt. In den Auszügen
+  des früheren Stands sind entfallene und ersetzte Textstellen rot
+  durchgestrichen. Die 23 markierten aktuellen Seiten, die alten Auszüge,
+  die Linkziele und die Lesbarkeit der Markierungen wurden geprüft.
+- `mark_thesis_changes.py` erstellt die Vergleichsfassung aus zwei PDFs.
+  Die Sicherungs- und Prüfregel für künftige Text- und Layoutänderungen steht
+  in `AGENTS.md` und in der [Buildanleitung](README.md#änderungsfassung).
+
+## Firmen-API und archivierter GATE-Versuch vom 07.12.2026
+
+- Kapitel 1 und 3 grenzen den historischen API-Entwicklungsversuch vom lokalen
+  Fünfverfahrenvergleich ab. Abschnitt 4.8 dokumentiert Authentifizierung,
+  Datenfluss und Antwortvalidierung. Abschnitt 5.4 berichtet Laufkonfiguration,
+  technische Ergebnisse, Feld- und Teilnehmermetriken sowie Aussagegrenzen.
+  Diskussion, Fazit, Kurzfassung und Abstract greifen den Befund auf.
+- Die bereitgestellte interne Audit-Zusammenfassung ist unter
+  `ProjektAudit2026Gate` zitiert. Die Rohartefakte des historischen Laufs lagen
+  in diesem Checkout nicht vor. Feldbilanzen, exakte Feldmetriken und die
+  vollständige Teilnehmerquote wurden aus den vorliegenden Aggregaten
+  nachgerechnet. Der Abgleich des neuen LaTeX-Texts mit 510 lokalen
+  Referenzkombinationen aus Namen oder IDs ergab 0 Treffer.
+- `build.ps1` erfolgreich, 87 Seiten in `build/thesis.pdf`, SHA256-identische
+  Ausgabe unter `thesis.pdf`. TinyTeX erforderte für die Pfadauflösung unter
+  Windows erweiterten Dateisystemzugriff. Keine über- oder untervollen Boxen,
+  unaufgelösten Zitate oder Referenzen und BibTeX-Warnungen. Der bekannte
+  Hinweis zu deaktiviertem Shell-Escape bleibt bestehen.
+- Geänderte Seiten und relevante Übergänge mit PyMuPDF gerendert und visuell
+  geprüft. Die neuen API-Tabellen, Verweise und Quellenangaben sind lesbar.
+
 ## Zehndokument-8B-Integration vom 24.11.2026
 
 - Überarbeitung und Aktualisierung der Bachelorarbeit um die vollständigen

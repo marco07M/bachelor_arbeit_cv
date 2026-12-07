@@ -82,6 +82,33 @@ Offizielle Quellen: [TinyTeX](https://yihui.org/tinytex/),
 [latexmk](https://www.cantab.net/users/johncollins/latexmk/),
 [LaTeX Workshop](https://github.com/James-Yu/LaTeX-Workshop/wiki/Compile).
 
+## Änderungsfassung
+
+Vor jeder Änderung der Arbeit die aktuelle PDF als Vergleichsstand sichern.
+Nach dem Neubau wird zusätzlich eine PDF mit gelb markierten neuen und
+geänderten Textstellen erstellt. Der Anhang zeigt die betroffenen Seiten der
+früheren Fassung mit rot durchgestrichenen Passagen. Zeilenumbrüche, laufende
+Kopf- und Fußzeilen sowie reine Neunummerierungen derselben Literaturquelle
+bleiben beim Textvergleich außen vor.
+
+Vom Repository-Hauptordner aus mit dem vorhandenen Python und PyMuPDF:
+
+```powershell
+# Vor der Bearbeitung
+Copy-Item bachelorarbeit/thesis.pdf bachelorarbeit/build/thesis_vorher.pdf
+
+# Nach der Bearbeitung und dem PDF-Build
+.\software\.venv\Scripts\python.exe -X utf8 bachelorarbeit/mark_thesis_changes.py `
+    bachelorarbeit/build/thesis_vorher.pdf `
+    bachelorarbeit/build/thesis.pdf `
+    bachelorarbeit/thesis_aenderungen.pdf
+```
+
+Wird die Lesefassung an einem anderen Ort geführt, den Vergleichsstand von dort
+sichern. Neu gesetzte Abbildungen und Layoutänderungen separat anhand der
+Quelländerungen kontrollieren und bei Bedarf auf den betroffenen Seiten der
+Änderungsfassung markieren.
+
 ## Dateien bearbeiten
 
 - `thesis.tex`: Hauptdatei und Reihenfolge der Bestandteile.

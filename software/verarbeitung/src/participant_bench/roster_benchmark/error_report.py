@@ -713,6 +713,10 @@ def render_errors(output: Path, *, source_run: Path | None = None) -> Path:
         page_sections.append(body+'</section>')
     content = '<h1>Extraktionsfehleranalyse</h1><p><a href="report.html">Ergebnisbericht</a> · <a href="details.html">Berechnung und Zuordnung</a> · <a href="error_analysis/fields.json">Feldanalyse als JSON</a> · <a href="error_analysis/page_pipeline.json">Seitenkette als JSON</a></p>'
     duplicate_rows = []
+    from ..document_export import download_section
+
+    content += download_section(output, {label: (s["source"], s["method"]) for label, s in specs.items()},
+                                {p.document_id for p in pages.values()})
     assigned_refs = {(r["method"], r["document_id"], int(r["page_number"]), int(r["output_index"])): r.get("reference_row")
                      for r in participants if r.get("output_index") not in ("", None) and r.get("page_number")}
     for row in participants:
