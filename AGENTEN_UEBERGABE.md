@@ -8,6 +8,30 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
 
 ## Aktueller Stand
 
+### Ausstehende Remote-Änderungen lokal übernommen (07.12.)
+
+- **Auftrag / umgesetzt:** auf Wunsch ausstehende Pulls zusammenführen.
+  GitHub meldet keine offenen Pull Requests. Der lokale `main` lag elf Commits
+  zurück und wurde per Fast-forward von `f98fe56` auf den live über die
+  GitHub-Schnittstelle verifizierten Stand `c3f897e` vorgezogen. `HEAD` und
+  `origin/main` stimmen überein; kein neuer Merge- oder Dokumentationscommit.
+- **Lokale Arbeit erhalten:** API-Markdown unverändert, Projektübergabe aus
+  Remote- und lokalen Ergänzungen vollständig zusammengeführt. Zwei beim
+  Wiederanwenden der Sicherung entstandene Dokumentationskonflikte aufgelöst;
+  keine Codekonflikte. Dateisicherungen und Prüfsummen liegen lokal ignoriert
+  unter `software/.cache/merge-20261207-c3f897e/`.
+- **Getestet / abgegrenzt:** 52 API-Tests am übernommenen Stand bestanden
+  (40,00 s), nur synthetische Daten/Loopback. Git-Diff-Prüfung ohne Befund,
+  keine unaufgelösten Indexeinträge, Markdown-Prüfsumme unverändert. Keine
+  erneute vollständige lokale Modelltestsuite, kein neuer Modelllauf und
+  kein lokaler LaTeX-/PDF-Neubau für diesen reinen Git-Integrationsschritt.
+- **Standhinweis:** die übernommene Bachelorarbeit enthält die API-Ausarbeitung
+  bereits. Historische Angaben unten zur noch ausstehenden Übernahme beziehen
+  sich auf den vorherigen Checkout. Die API-Rohartefakte sind in diesem lokalen
+  Arbeitsverzeichnis vorhanden; frühere Remote-Hinweise auf fehlende Artefakte
+  beschreiben das damalige andere Arbeitsumfeld. Die beiden lokalen
+  Dokumentationsdateien bleiben uncommittet.
+
 ### Firmen-API in der Bachelorarbeit (07.12.)
 
 - Die Bachelorarbeit enthält in Abschnitt 4.8 die Implementierung des
@@ -903,6 +927,54 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
   ohne Firmenendpunkt. Echter Firmenzugang/Modellfreischaltung nicht geprüft.
 
 ### Neuer Dreidokumentvergleich (12.11., abgeschlossen und geprüft)
+
+### API-Anbindung und archivierte Ergebnisse für die Bachelorarbeit geprüft (07.12.)
+
+- **Markdown auf Folgeauftrag erstellt:** vollständige Zusammenfassung unter
+  `software/docs/api-anbindung-und-ergebnisse-bachelorarbeit.md`, mit relativen
+  Quellenlinks, beiden Bewertungsansichten, Feld-/Personenmetriken und Grenzen.
+  Für die Übernahme in die Bachelorarbeit beziehungsweise ChatGPT bestimmt.
+- **Auftrag / Umfang:** ausführliche Zusammenfassung der API-Architektur,
+  Verarbeitung und tatsächlich gespeicherten Ergebnisse für die Weiterverwendung
+  in der Bachelorarbeit. Quellcode, Profile und vorhandene Artefakte gelesen;
+  keine neue Firmenverbindung, Modellinferenz oder Änderung an Arbeitstexten.
+- **Anhand archivierter Daten nachgewiesen:** API-Lauf
+  `software/api_firmen_pc/runs/20261112T083033Z-ef379ba3`, Vergleich
+  `software/api_firmen_pc/testframework/ergebnisse/20261112T083621Z-ba57e8ba`:
+  zehn PDFs/zwanzig Seiten, zwanzig formal gültige Antworten, zwanzig
+  Modellanfragen und eine OAuth-Tokenanfrage, keine Wiederholungen oder
+  Ausgabetokenabbrüche. Modellkennungen stehen in `vlm/resources.json` und den
+  Antwortmetadaten; daraus keinen unabhängig verifizierten Gewichtsstand ableiten.
+  Ältere Hinweise auf nicht verifizierten Zugang sind für diesen archivierten
+  Versuch durch die gespeicherten Ergebnisse überholt; heutiger Zugang ungeprüft.
+- **Bewertungsansichten getrennt:** wissenschaftliches `original_roles`:
+  425/620 exakte Felder, Recall 68,55 %, exakter F1 77,27 %, weicher F1 81,82 %;
+  Standard mit referenzgestützter Namens-Swap-Toleranz: 427/620, Recall 68,87 %,
+  exakter F1 77,64 %, weicher F1 82,17 %. In beiden 53/155 vollständig korrekte
+  Vierfelddatensätze; strikter Identitäts-Recall 73/155, Best-Fit-Paarungen
+  155/155 sind keine bestätigten Identitäten. Sieben zusätzliche Ausgaben,
+  109 Prüfzeilen. ID-Normalisierung einschließlich führender Nullen aktiv.
+- **Fehler / Grenzen:** 160 fehlende Referenzfelder (je achtzig ID/Organisation)
+  im Fehlerbericht bei Spaltenzuordnung; alle 74 Ausgabepersonen auf zweiten
+  Seiten dort unbekannt. Das beweist nicht die Lesbarkeit/Existenz jedes
+  Referenzwerts im PDF. Wissenschaftlich zusätzlich 35 falsche und zwanzig
+  zusätzliche Felder. Entwicklungsdaten, ungeprüfte Gruppen-/Phasenmetadaten,
+  keine belastbaren Konfidenzintervalle, Kosten oder Signatur-Ground-Truth.
+- **Tatsächlich konfiguriert im archivierten Lauf:** VLM allein, 220 dpi,
+  keine automatische OCR-Ausrichtung, maximal 1.048.576 Bildpixel/8.192
+  Ausgabetokens, keine OCR-Aufrufe. Signaturdetailchecks deaktiviert und
+  `signature.backend: opencv` im gespeicherten Profil; die aktuelle API-Vorlage
+  mit VLM-Signaturbackend ist davon zu unterscheiden. End-to-End 348,34 s,
+  Methodenzeit 336,92 s; beobachtete Zeiten, kein kontrollierter Benchmark.
+- **Prüfungen:** 48 API-Tests neu ausgeführt und bestanden (32,03 s), nur
+  synthetische Daten/Loopback. Archivhashes von Quellzusammenfassung, Manifest,
+  Extraktionen und Referenzsnapshot stimmen mit Vergleichsidentität überein;
+  CSV-/JSON-Zähler, Feldbilanzen und F1-Formel konsistent. Nur diese Übergabe
+  dokumentarisch ergänzt. Nächster Schritt: Zusammenfassung mit beiden
+  Bewertungsansichten in Methodik/Ergebnisse übernehmen; keine allgemeine
+  Modellrangfolge oder unabhängige Finalstudie aus diesem Lauf ableiten.
+
+### Neuer Dreidokumentlauf (12.11., läuft)
 
 - Auf ausdrücklichen Folgeauftrag neuer normaler Fünferlauf gestartet:
   `software/runs/20261112T071339Z-ca4962b3`, ausschließlich die drei bereits
@@ -4186,3 +4258,68 @@ auf die dort datierten Stände.
   jeweils die aktuelle Lesefassung als Vergleichsstand sichern und nach
   dem Neubau Textmarkierungen sowie bei Bedarf sichtbare Änderungen an
   Layout und Abbildungen prüfen.
+
+### 2026-12-07 – API-Zusammenfassung und vorhandenen Referenzvergleich geprüft
+
+- **Auftrag:** API-Anbindung und ihre Ergebnisse möglichst genau für eine
+  spätere Übernahme durch ChatGPT in die Bachelorarbeit zusammenfassen.
+- **Geänderte Datei / Zweck:** ausschließlich `AGENTEN_UEBERGABE.md`; aktuellen
+  API-Nachweis und wissenschaftlich unterschiedliche Bewertungsansichten
+  dauerhaft festhalten. Zusammenfassung im Chat; keine Änderung an Quellcode,
+  Konfiguration, historischen Ergebnissen oder Bachelorarbeitstexten.
+- **Grundlage / Ergebnis:** API-Lauf `20261112T083033Z-ef379ba3` und Vergleich
+  `20261112T083621Z-ba57e8ba`, zehn Entwicklungs-PDFs/zwanzig Seiten.
+  Formal zwanzig gültige Antworten. Originalrollen 425 exakte Felder und
+  81,82 % weicher F1, Standard mit Namens-Swap 427 und 82,17 %; jeweils
+  53/155 vollständig korrekte Datensätze. Referenzgestütztes Matching und
+  normalisierte IDs ausdrücklich von unabhängiger Identität/Zeichentreue trennen.
+- **Prüfungen:** API-Suite 48 bestanden (32,03 s); vier gespeicherte
+  Provenienzprüfsummen korrekt, CSV-/JSON-Kernzähler und Metrikbilanzen konsistent.
+  Keine externe Inferenz oder Übertragung realer Dokumente. Nur aggregierte
+  Befunde dokumentiert; keine Zugangsdaten, Umgebungswerte oder Personeninhalte.
+- **Offen / nächster sinnvoller Schritt:** Ergebnisse deskriptiv mit
+  Originalrollen als Hauptsicht in die Arbeit übernehmen. Abweichende aktuelle
+  Signaturkonfiguration, fehlende Signaturreferenzen, Spaltenprobleme und
+  ungeprüfte Studienmetadaten beachten; Kosten und allgemeine Modellüberlegenheit
+  sind durch diesen Bestand nicht nachgewiesen.
+
+### 2026-12-07 – API-Zusammenfassung als Markdown bereitgestellt
+
+- **Auftrag:** die zuvor im Chat erarbeitete ausführliche Zusammenfassung als
+  Markdown-Datei bereitstellen.
+- **Geänderte Dateien / Zweck:** neu
+  `software/docs/api-anbindung-und-ergebnisse-bachelorarbeit.md`; diese Übergabe
+  ergänzt. Eigenständig verständliche Dokumentation der Anbindung, des
+  gespeicherten Versuchs und der Ergebnisse für die spätere wissenschaftliche
+  Ausarbeitung, mit relativen Verweisen auf Quellen und lokale Artefakte.
+- **Prüfungen / Ergebnis:** alle lokalen Dateiverweise auf vorhandene Ziele
+  geprüft; Kernkennzahlen mit archivierten JSON-Daten abgeglichen;
+  `git diff --check` ohne Befund. Keine neue Modellinferenz oder Firmenverbindung;
+  die zuvor bestandenen 48 API-Tests gelten als dokumentierter Auditstand und
+  wurden für diesen reinen Dokumentationsschritt nicht wiederholt.
+- **Offen / nächster sinnvoller Schritt:** Markdown als Grundlage in ChatGPT
+  beziehungsweise die Bachelorarbeit übernehmen; Originalrollen als Hauptsicht,
+  normalisierte IDs und Entwicklungsdatenstatus ausdrücklich beibehalten.
+
+### 2026-12-07 – Elf ausstehende Commits per Fast-forward integriert
+
+- **Auftrag / Ausgangslage:** ausstehende Pulls mergen. GitHub-Suche und direkte
+  Pull-Request-Liste zeigen keine offenen PRs. Lokaler `main` elf Commits hinter
+  `origin/main`; Remote-Branchspitze über GitHub direkt bestätigt.
+- **Übernommen / Dateien:** vorhandene elf Remote-Commits `f98fe56..c3f897e`
+  per `git merge --ff-only origin/main` integriert, insgesamt 155 betroffene
+  Dateien entsprechend dem vorhandenen Remote-Verlauf. Zusätzlich nur diese
+  Übergabe lokal ergänzt; kein neuer Code oder neuer Commit erstellt.
+- **Datenerhalt:** lokale API-Dokumentation vorab unter
+  `software/.cache/merge-20261207-c3f897e/` gesichert und Übergabe vorübergehend
+  gestasht. Zwei ausschließlich dokumentarische Konfliktblöcke so aufgelöst,
+  dass beide Fassungen vollständig enthalten sind. API-Markdown bytegleich;
+  keine unaufgelösten Konflikte. Sicherungsdateien bleiben lokal ignoriert.
+- **Prüfungen / Ergebnis:** `HEAD == origin/main == c3f897e`, Ahead/Behind 0/0;
+  52 API-Tests bestanden (40,00 s), `git diff --check` ohne Befund. Keine neue
+  externe Inferenz oder eigenständige Änderung an Bachelorarbeitstexten;
+  vorhandene Remote-Änderungen übernommen, PDFs hier nicht neu gebaut.
+- **Offen / nächster sinnvoller Schritt:** Git-Integration abgeschlossen;
+  API-Markdown und zusammengeführte Übergabe bleiben als lokale uncommittete
+  Dokumentation erhalten. Vor weiteren fachlichen Änderungen den neuen Stand
+  und die aktualisierten Regeln in `AGENTS.md` zugrunde legen.
