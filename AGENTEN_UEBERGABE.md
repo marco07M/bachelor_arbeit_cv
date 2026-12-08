@@ -1,6 +1,6 @@
 # Projektstand und Übergabe für folgende Agenten
 
-Zuletzt aktualisiert: **2026-12-07** (Europe/Berlin).
+Zuletzt aktualisiert: **2026-12-08** (Europe/Berlin).
 
 Diese Datei auf Wunsch des Nutzers bei Änderungen fortschreiben. Einstieg und
 Pflegepflicht stehen in [AGENTS.md](AGENTS.md). Sie ist die zentrale Übergabe,
@@ -20,8 +20,15 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
   `"API-VLM page evidence"` in `signature_components` sowie `api_vlm` als
   Zeilenlokalisierungsquelle korrekt geführt. `software/api_firmen_pc/configs/api.yaml`
   erbt über `../../configs/vlm-comparison.yaml` nun dieselben `rules.header_aliases`
-  (inkl. `geburtstag`/`geburtsdatum`), `dpi: 220`, `max_new_tokens: 8192` und
-  `max_pixels: 1048576`; `export_company_bundle.py` bündelt ergänzend
+  (inkl. `geburtstag`/`geburtsdatum`), `dpi: 220`, `max_new_tokens: 32768`
+  (am 08.12. in `api-bmw.yaml`, `api-ocr.yaml` und `api.yaml` über `24576`
+  auf `32768` erhöht, samt `timeout_seconds: 300` und `reasoning_effort: low`
+  mit automatischem HTTP-400/422-Fallback in `api-bmw.yaml`/`api-ocr.yaml`
+  sowie `reasoning_tokens`-Telemetrie, da `google/gemini-4-hydrogen` auf
+  `140830` S. 2 selbst bei `24576` Tokens abbrach; lokale GPU-Konfigs bleiben
+  bei `8192`) und `max_pixels: 1048576`; über `--file` / `-Files` und die
+  interaktive Auswahl (`ask_selection`) lassen sich gezielt einzelne PDFs
+  (z. B. `140830`) auswählen; `export_company_bundle.py` bündelt ergänzend
   `benchmark.yaml`, `benchmark-vlm8b.yaml` und `benchmark-8b.yaml`. Über den
   gemeinsamen Kern nutzt das API-VLM nun `participant-json-v32-multipage-continuation-schema`
   (`training_header`, semantische Felder, explizite Mehrseiten- und
@@ -37,10 +44,13 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
   `ocr_vlm` bleibt lokal/Hybrid mit PaddleOCR und wird auf dem Firmen-PC ohne
   lokale GPU-Gewichte nicht als Standardprofil geführt.
 - **Getestet (synthetisch / Loopback, kein echter Firmen-Endpunkt):**
-  **56 API-Tests bestanden (14,84 s)** inkl. Paritäts-, Export-,
-  Fortsetzungs-, gitterloser Folgeseiten- (inkl. leerer User-ID), Duplikat- und
-  `crop_reread`-Regressionen sowie **106 gezielte lokale VLM-/Prompt-/Folgeseitentests
-  bestanden (3,43 s)**; **Ruff fehlerfrei** auf beiden Paketen. (Die frühere
+  **59 API-Tests bestanden (30,26 s)** und **23 Tests in
+  `tests/test_document_sampling.py` bestanden (6,68 s)** am 08.12. nach
+  Ergänzung von `reasoning_effort: low` (inkl. HTTP-400/422-Fallback),
+  `max_new_tokens: 32768` und gezielter PDF-Dateiauswahl (`--file`/`-Files`/
+  `ask_selection`) sowie **106 gezielte lokale VLM-/Prompt-/Folgeseitentests
+  am 07.12. bestanden (3,43 s)**; **Ruff fehlerfrei** auf den geänderten
+  Dateien beider Pakete. (Die frühere
   Gesamt-Testsuite am vorigen `v31`-Stand hatte **1.134 von 1.135 Tests**
   bestanden, mit 1 vorbestehendem Fehlschlag in `tests/test_signature_details.py`
   aus Commit `c3f897e`).
@@ -4556,3 +4566,75 @@ auf die dort datierten Stände.
   Summenkonsistenz je Verfahren und Feldtyp geprüft; alle 5 Seiten als
   150-DPI-PNG gerendert und visuell abgenommen. Keine Code-, Test-, Metrik-
   oder LaTeX-Änderungen.
+
+### 08.12.2026 · API-Ausgabebudget (`max_new_tokens: 24576`) gegen Thinking-Token-Abbruch erhöht
+
+- **Auftrag:** Ursache der abgebrochenen zweiten Seiten im API-Lauf
+  `20261208T082750Z-2847812c` (beispielhaft `140830.pdf` S. 2) klären und
+  `max_new_tokens` erhöhen.
+- **Ursachenbefund (`20261208T082750Z-2847812c` / `20261208T083807Z-d23c3a9d`):**
+  4 von 20 Seiten (`140829` S. 2, `140830` S. 2, `146079` S. 2, `162575` S. 1)
+  brachen mit `output_budget_reached: true` (`output_tokens: 8192`) ab und
+  lieferten 0 bzw. 243 Zeichen JSON, weil bei `google/gemini-4-hydrogen`
+  interne Reasoning-/Thinking-Tokens das `max_tokens`-Budget vor Ausgabe des
+  JSON ausschöpften (verantwortlich für alle 40 fehlenden Personen im Lauf).
+- **Geänderte Dateien:**
+  - `software/api_firmen_pc/configs/api-bmw.yaml`,
+    `software/api_firmen_pc/configs/api-ocr.yaml`,
+    `software/api_firmen_pc/configs/api.yaml`: `max_new_tokens` für die
+    API-Profile (`vlm`, `ocr_llm`) von `8192` auf `24576` erhöht; in
+    `api-bmw.yaml` und `api-ocr.yaml` zusätzlich `timeout_seconds: 300` ergänzt
+    (`signature.max_new_tokens: 192` und lokale GPU-Konfigs unverändert).
+  - `software/api_firmen_pc/tests/test_api_startup.py`: Paritäts- und
+    Konfigurationstests auf `24576` und `timeout_seconds == 300` angepasst.
+- **Ausgeführte Prüfungen:**
+  - `ruff check` auf `software/api_firmen_pc/src` und `software/api_firmen_pc/tests`:
+    fehlerfrei (`All checks passed!`).
+  - API-Testsuite (`software/api_firmen_pc/tests`, Loopback/synthetische Daten):
+    **56 bestanden (33,81 s)**.
+- **Status / Abgrenzung:** Konfiguriert und über lokale Loopback-/Konfigtests
+  verifiziert; erneuter Live-Lauf gegen den Firmen-GATE-Endpunkt und ggf.
+  Bundle-Re-Export stehen aus.
+
+### 08.12.2026 · `reasoning_effort: low`, `32768` Tokens und gezielte PDF-Dateiauswahl (`--file` / `-Files`)
+
+- **Auftrag:** Im GATE-Lauf `20261208T121947Z-9899fac9` /
+  `20261208T123311Z-9f9b397f` brachen `140829` S. 2 (`20.720` Tokens),
+  `146079` S. 2 (`8.991` Tokens) und `162575` S. 1 (`6.133` Tokens) zwar nicht
+  mehr ab (Gesamtergebnis `471/620` exakt, `87,90 %` Score), `140830` S. 2
+  erreichte jedoch auch `24.576` Output-Tokens bei `0` Zeichen JSON (162,0 s).
+  Zusätzlich sollte eine gezielte Dateiauswahl (z. B. `140830`) für API-Läufe
+  ermöglicht werden.
+- **Implementiert und aktiv konfiguriert:**
+  - `software/api_firmen_pc/src/participant_api/config.py` &
+    `software/api_firmen_pc/src/participant_api/models.py`: Optionales
+    `APIConfig.reasoning_effort` (`none`/`minimal`/`low`/`medium`/`high`),
+    automatischer einmaliger Fallback ohne `reasoning_effort` bei HTTP 400/422
+    sowie Erfassung von `reasoning_effort` und
+    `usage.completion_tokens_details.reasoning_tokens` in den Antwortmetadaten.
+  - `software/api_firmen_pc/configs/api-bmw.yaml`, `api-ocr.yaml`, `api.yaml`:
+    `max_new_tokens` auf `32768` erhöht; `reasoning_effort: low` in
+    `api-bmw.yaml` und `api-ocr.yaml` gesetzt (`signature.max_new_tokens: 192`
+    und lokale GPU-Konfigs unverändert).
+  - `software/verarbeitung/src/participant_bench/document_sampling.py`,
+    `pdf.py`, `cli.py`, `roster_benchmark/cli.py`,
+    `roster_benchmark/runner.py` &
+    `software/api_firmen_pc/scripts/run-private-api.ps1`: Gezielte
+    PDF-Dateiauswahl über `make_file_sample` (Dateiname, Stamm oder Pfadende,
+    kommagetrennt oder mehrfach über `--file` bzw. PowerShell `-Files`) sowie
+    interaktive Abfrage `ask_selection` mit Anzeige der verfügbaren PDFs
+    (akzeptiert Dateinamen/IDs, Zufallsanzahl oder Enter für alle) und
+    Berichtshinweis ohne `Seed None`.
+- **Geänderte Tests:** `software/api_firmen_pc/tests/test_api_startup.py`,
+  `software/api_firmen_pc/tests/test_api_models.py`,
+  `software/tests/test_document_sampling.py`.
+- **Ausgeführte Prüfungen:**
+  - `ruff check` auf `software/api_firmen_pc/{src,tests}` und allen
+    geänderten Modulen/Tests unter `software/verarbeitung` und
+    `software/tests`: fehlerfrei (`All checks passed!`).
+  - API-Testsuite (`software/api_firmen_pc/tests`, Loopback/synthetisch):
+    **59 bestanden (30,26 s)**.
+  - `software/tests/test_document_sampling.py`: **23 bestanden (6,68 s)**.
+- **Offen / nicht nachgewiesen:** Kontrollierter Live-Lauf auf `140830`
+  gegen den echten GATE-Endpunkt mit `reasoning_effort: low` / `32768` Tokens
+  (und ggf. erneuter Bundle-Export) steht aus.

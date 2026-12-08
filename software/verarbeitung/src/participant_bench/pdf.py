@@ -41,7 +41,13 @@ def prepare(folder: Path, config, output: Path, ocr=None, progress: Progress | N
         from .document_sampling import selected_inputs
 
         inputs = selected_inputs(inputs, document_sample)
-        progress.log(f"Zufallsauswahl: {document_sample['count']} von {document_sample['available_documents']} PDFs; Seed {document_sample['seed']}")
+        if document_sample.get("mode") == "explicit":
+            chosen_names = ", ".join(Path(r["path"]).name for r in inputs)
+            progress.log(
+                f"Dateiauswahl: {document_sample['count']} von {document_sample['available_documents']} PDFs ({chosen_names})"
+            )
+        else:
+            progress.log(f"Zufallsauswahl: {document_sample['count']} von {document_sample['available_documents']} PDFs; Seed {document_sample['seed']}")
     pdf_count = sum(item["kind"] in ("pdf", "image") for item in inputs)
     pdf_index = 0
     pages, errors, seen = [], [], set()

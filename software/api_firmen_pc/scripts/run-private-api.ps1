@@ -9,6 +9,7 @@ param(
     [Nullable[int]]$Documents,
     [Nullable[long]]$SampleSeed,
     [switch]$AllDocuments,
+    [string[]]$Files,
     [switch]$NoPrompt
 )
 
@@ -33,7 +34,14 @@ try {
             $frameworkArguments += @('--input', $InputFolder)
         }
         if (-not $CheckOnly) {
-            if ($PSBoundParameters.ContainsKey('Documents')) {
+            if ($PSBoundParameters.ContainsKey('Files')) {
+                if ($PSBoundParameters.ContainsKey('Documents') -or $AllDocuments) {
+                    throw 'Files nicht gemeinsam mit Documents oder AllDocuments angeben.'
+                }
+                foreach ($fileItem in $Files) {
+                    $frameworkArguments += @('--file', $fileItem)
+                }
+            } elseif ($PSBoundParameters.ContainsKey('Documents')) {
                 if ($AllDocuments) { throw 'Documents und AllDocuments nicht gemeinsam angeben.' }
                 $frameworkArguments += @('--documents', [string]$Documents)
             } elseif ($AllDocuments) {
@@ -54,7 +62,15 @@ try {
         if ($CheckOnly) {
             & $benchmarkExecutable check --config $Config
         } else {
-            & $benchmarkExecutable run --input $InputFolder --config $Config
+            $runArguments = @('run', '--input', $InputFolder, '--config', $Config)
+            if ($PSBoundParameters.ContainsKey('Files')) {
+                foreach ($fileItem in $Files) {
+                    $runArguments += @('--file', $fileItem)
+                }
+            } elseif ((-not $AllDocuments) -and (-not $NoPrompt)) {
+                $runArguments += '--prompt-documents'
+            }
+            & $benchmarkExecutable @runArguments
         }
     }
     $apiExitCode = $LASTEXITCODE

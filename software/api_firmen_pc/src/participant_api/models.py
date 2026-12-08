@@ -265,6 +265,7 @@ class APIModel(LocalModel):
         self.calls = self.warmup_calls = 0
         self.load_seconds = time.perf_counter() - started
         self.warmup_seconds = 0.0
+        self._reasoning_effort_unsupported = False
         self.progress.log(f"{method}: API-Backend bereit; Modell {self.identity['model']}")
 
     def generate(
@@ -318,9 +319,23 @@ class APIModel(LocalModel):
             }
         if self.client.api.send_temperature:
             payload["temperature"] = self.spec.temperature if self.spec.do_sample else 0
+        if self.client.api.reasoning_effort and not self._reasoning_effort_unsupported:
+            payload["reasoning_effort"] = self.client.api.reasoning_effort
         started = time.perf_counter()
         with self.progress.activity(f"{self.method}: API-Antwort anfordern"):
-            data = self.client.chat(payload)
+            try:
+                data = self.client.chat(payload)
+            except RuntimeError as exc:
+                if "reasoning_effort" not in payload or not any(
+                    code in str(exc) for code in ("HTTP 400", "HTTP 422")
+                ):
+                    raise
+                self._reasoning_effort_unsupported = True
+                self.progress.log(
+                    f"{self.method}: API unterstützt reasoning_effort nicht; wiederhole ohne reasoning_effort"
+                )
+                payload.pop("reasoning_effort", None)
+                data = self.client.chat(payload)
         try:
             choice = data["choices"][0]
             if choice["message"].get("refusal"):
@@ -337,6 +352,8 @@ class APIModel(LocalModel):
                     value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
                 )
 
+            details = usage.get("completion_tokens_details")
+            reasoning_tokens = numeric(details.get("reasoning_tokens")) if isinstance(details, dict) else None
             metadata = {
                 **prompt_metadata(self.method, text, response_type, system_prompt),
                 "generation_seconds": time.perf_counter() - started,
@@ -346,6 +363,10 @@ class APIModel(LocalModel):
                 "backend": "api",
                 "served_model": self.client.redact(str(data.get("model", self.identity["model"]))),
             }
+            if "reasoning_effort" in payload:
+                metadata["reasoning_effort"] = payload["reasoning_effort"]
+            if reasoning_tokens is not None:
+                metadata["reasoning_tokens"] = reasoning_tokens
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
             raise RuntimeError("API-Antwort entspricht nicht dem Chat-Completions-Format") from None
         return self.client.redact(raw), metadata

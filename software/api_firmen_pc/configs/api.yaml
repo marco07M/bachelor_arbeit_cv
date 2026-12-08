@@ -9,14 +9,14 @@ signature:
 models:
   ocr_llm:
     backend: api
-    max_new_tokens: 8192
+    max_new_tokens: 32768
     options:
       base_url_env: LLM_API_BASE_URL
       model_env: LLM_API_MODEL
       api_key_env: LLM_API_KEY
   vlm:
     backend: api
-    max_new_tokens: 8192
+    max_new_tokens: 32768
     max_pixels: 1048576
     options:
       base_url_env: VLM_API_BASE_URL

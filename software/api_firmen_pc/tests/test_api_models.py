@@ -996,3 +996,72 @@ def test_api_vlm_borderless_multipage_continuation_receives_schema_and_extracts_
     assert p2_blank_id["department"]["value"] == "EF-56"
     raw_records = read_jsonl(output / "vlm/raw.jsonl")
     assert raw_records[1]["responses"][0]["continuation_page_context"]["previous_page_schema"]["source_page"] == 1
+
+
+def test_reasoning_effort_is_sent_with_telemetry_and_falls_back_on_http_400(service):
+    seen_payloads = []
+
+    def respond(payload, _request_count):
+        seen_payloads.append(payload)
+        if "reasoning_effort" in payload:
+            service.status = 400
+            return {"error": {"message": "Unsupported parameter: reasoning_effort"}}
+        service.status = 200
+        return {
+            "choices": [
+                {
+                    "message": {
+                        "content": json.dumps(
+                            {"identity_headers": [], "participants": [], "page_text": None}
+                        )
+                    },
+                    "finish_reason": "stop",
+                }
+            ],
+            "model": "synthetic-vision",
+            "usage": {
+                "prompt_tokens": 50,
+                "completion_tokens": 120,
+                "completion_tokens_details": {"reasoning_tokens": 80},
+            },
+        }
+
+    service.responder = respond
+    model = APIModel("vlm", Config(methods=["vlm"], models={"vlm": api_spec(service, reasoning_effort="low")}))
+    try:
+        _, meta1 = model.generate("first")
+        _, meta2 = model.generate("second")
+    finally:
+        model.close()
+
+    assert [ "reasoning_effort" in p for p in seen_payloads ] == [True, False, False]
+    assert seen_payloads[0]["reasoning_effort"] == "low"
+    assert "reasoning_effort" not in meta1
+    assert meta1["reasoning_tokens"] == 80
+    assert meta2["reasoning_tokens"] == 80
+
+
+def test_reasoning_effort_metadata_recorded_when_supported(service):
+    service.custom = {
+        "choices": [
+            {
+                "message": {"content": json.dumps({"identity_headers": [], "participants": [], "page_text": None})},
+                "finish_reason": "stop",
+            }
+        ],
+        "model": "synthetic-vision",
+        "usage": {
+            "prompt_tokens": 40,
+            "completion_tokens": 90,
+            "completion_tokens_details": {"reasoning_tokens": 45},
+        },
+    }
+    model = APIModel("vlm", Config(methods=["vlm"], models={"vlm": api_spec(service, reasoning_effort="low")}))
+    try:
+        _, metadata = model.generate("synthetic")
+    finally:
+        model.close()
+    request = json.loads(service.requests[0]["body"])
+    assert request["reasoning_effort"] == "low"
+    assert metadata["reasoning_effort"] == "low"
+    assert metadata["reasoning_tokens"] == 45

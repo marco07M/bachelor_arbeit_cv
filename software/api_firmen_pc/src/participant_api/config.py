@@ -36,6 +36,7 @@ class APIConfig(ConfigModel):
     max_tokens_parameter: Literal["max_tokens", "max_completion_tokens"] = "max_tokens"
     image_detail: Literal["auto", "high", "low"] = "high"
     send_temperature: bool = False
+    reasoning_effort: Literal["none", "minimal", "low", "medium", "high"] | None = None
 
     @model_validator(mode="after")
     def configured(self):

@@ -40,8 +40,11 @@ def test_default_config_uses_main_sequence_without_ocr():
     assert config.signature.backend == "vlm"
     assert local_config.signature.backend == "local_vlm"
     assert config.models["vlm"].max_pixels == local_config.models["vlm"].max_pixels
-    assert config.models["vlm"].max_new_tokens == local_config.models["vlm"].max_new_tokens
+    assert config.models["vlm"].max_new_tokens == 32768
+    assert config.models["vlm"].max_new_tokens >= local_config.models["vlm"].max_new_tokens
     api_options = connection_config(config.models["vlm"])
+    assert api_options.timeout_seconds == 300
+    assert api_options.reasoning_effort == "low"
     assert api_options.model_env == "BMW_VLM_MODEL"
     for model in config.models.values():
         options = connection_config(model)
@@ -115,7 +118,7 @@ def test_api_ocr_profile_has_separate_configured_remote_llm_and_vlm():
 
 def test_api_profiles_match_local_8b_vlm_parameters_and_header_aliases():
     from participant_api.cli import DEFAULT_CONFIG
-    from participant_api.config import load_config
+    from participant_api.config import connection_config, load_config
 
     api_bmw = load_config(DEFAULT_CONFIG)
     api_generic = load_config(Path("configs/api.yaml"))
@@ -129,11 +132,29 @@ def test_api_profiles_match_local_8b_vlm_parameters_and_header_aliases():
     for cfg in (api_bmw, api_generic):
         vlm = cfg.models["vlm"]
         ref = local_8b.models["vlm"]
-        assert vlm.max_new_tokens == ref.max_new_tokens == 8192
+        assert vlm.max_new_tokens == 32768
+        assert ref.max_new_tokens == 8192
         assert vlm.min_pixels == ref.min_pixels == 65536
         assert vlm.max_pixels == ref.max_pixels == 1048576
         assert vlm.tile_height is ref.tile_height is None
         assert vlm.tile_overlap == ref.tile_overlap == 0
         assert vlm.do_sample is ref.do_sample is False
         assert vlm.reread_uncertain_crops is ref.reread_uncertain_crops is False
-    assert api_generic.models["ocr_llm"].max_new_tokens == 8192
+    assert connection_config(api_bmw.models["vlm"]).reasoning_effort == "low"
+    assert connection_config(api_generic.models["vlm"]).reasoning_effort is None
+    assert api_generic.models["ocr_llm"].max_new_tokens == 32768
+
+
+def test_api_benchmark_cli_forwards_single_file_selection(tmp_path, monkeypatch):
+    from participant_bench.roster_benchmark import cli as benchmark_cli
+
+    from participant_api.benchmark import main as api_benchmark_main
+
+    cfg = tmp_path / "bench.yaml"
+    cfg.write_text("{}", encoding="utf-8")
+    calls = []
+    monkeypatch.setattr(benchmark_cli, "run_benchmark", lambda *a, **kw: calls.append(kw) or (tmp_path, {}))
+    assert api_benchmark_main(["run", "--config", str(cfg), "--prompt-documents", "--file", "140830"]) == 0
+    assert calls[0]["files"] == ["140830"]
+    assert calls[0]["allow_api"] is True
+    assert "prompt_documents" not in calls[0]

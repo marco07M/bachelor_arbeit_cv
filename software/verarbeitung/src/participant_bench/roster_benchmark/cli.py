@@ -49,8 +49,9 @@ def main(argv=None, *, default_config=DEFAULT_CONFIG, allow_api=False):
             count = sub.add_mutually_exclusive_group()
             count.add_argument("--documents", type=int, help="Anzahl zufällig gewählter vollständiger PDFs; alle Verfahren verwenden dieselbe Auswahl")
             count.add_argument("--all-documents", action="store_true", help="Alle PDFs ohne Auswahlfrage verwenden")
+            count.add_argument("--file", dest="files", action="append", help="Gezielte PDF-Datei(en) nach Dateiname oder ID, z. B. --file 140830 (mehrfach oder kommagetrennt)")
             sub.add_argument("--sample-seed", type=int, help="Zufalls-Seed für eine wiederholbare PDF-Auswahl")
-            sub.add_argument("--prompt-documents", action="store_true", help="Vor dem Lauf interaktiv nach der PDF-Anzahl fragen")
+            sub.add_argument("--prompt-documents", action="store_true", help="Vor dem Lauf interaktiv nach PDF-Dateien oder Anzahl fragen")
             sub.add_argument("--resume", type=Path, help="Abgebrochenen unveränderten Extraktionslauf fortsetzen")
             sub.add_argument("--extraction-config", type=Path, help="Anderes Profil für die Modellverarbeitung")
             sub.add_argument("--manifest", type=Path, help="Vorhandenes geprüftes Seitenmanifest mit manuellen Rotationen")
@@ -99,11 +100,13 @@ def main(argv=None, *, default_config=DEFAULT_CONFIG, allow_api=False):
         if args.command == "run":
             options = dict(input_override=args.input, reference_override=args.reference,
                            methods=args.method, resume=args.resume)
+            if args.files:
+                options["files"] = args.files
             if args.documents is not None:
                 options["documents"] = args.documents
             if args.sample_seed is not None:
                 options["sample_seed"] = args.sample_seed
-            if args.prompt_documents and not args.all_documents:
+            if args.prompt_documents and not args.all_documents and not args.files:
                 options["prompt_documents"] = True
             if args.manifest is not None:
                 options["manifest_path"] = args.manifest

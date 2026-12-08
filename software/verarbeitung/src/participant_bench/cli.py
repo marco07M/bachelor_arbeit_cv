@@ -6,10 +6,11 @@ from pathlib import Path
 
 from .config import ALL_METHODS, Config, load_config, structure_settings
 from .doctor import environment
+from .document_sampling import ask_selection, make_file_sample, make_sample, selected_inputs
 from .io import write_json
 from .models import download_models, generation_schema
 from .ocr import OCR, generated_cache_files
-from .pdf import prepare
+from .pdf import inventory, prepare
 from .progress import Progress
 from .report import refresh_report
 from .runner import run
@@ -56,6 +57,8 @@ def main(argv=None):
             sub.add_argument("--scope", choices=["curated", "end-to-end"], default="end-to-end")
             sub.add_argument("--split", choices=["development", "validation", "test", "all"], default="all")
             sub.add_argument("--resume", type=Path)
+            sub.add_argument("--file", dest="files", action="append", help="Gezielte PDF-Datei(en) nach Dateiname oder ID, z. B. --file 140830")
+            sub.add_argument("--prompt-documents", action="store_true", help="Vor dem Lauf interaktiv nach PDF-Dateien oder Anzahl fragen")
     synthetic = commands.add_parser("synthetic")
     synthetic.add_argument("--output", type=Path, default=Path("data/synthetic"))
     commands.add_parser("schemas")
@@ -245,9 +248,28 @@ def main(argv=None):
                 prepare(args.input, config, output, ocr, progress=progress)
                 print(output / "manifest.json")
             elif args.command == "run":
+                if args.files and (args.resume or args.manifest):
+                    raise ValueError("Bei Resume/Manifest bleibt die gespeicherte Dokumentauswahl erhalten")
+                document_sample = None
+                if args.files or (args.prompt_documents and not args.resume and not args.manifest):
+                    inputs = inventory(args.input, config.pdf.recursive, include_images=config.pdf.include_images)
+                    if args.files:
+                        document_sample = make_file_sample(inputs, args.files)
+                    else:
+                        choice = ask_selection(inputs)
+                        if choice is not None:
+                            kind, value = choice
+                            document_sample = (
+                                make_file_sample(inputs, value)
+                                if kind == "files"
+                                else make_sample(inputs, value)
+                            )
+                    if document_sample is not None:
+                        chosen = ", ".join(Path(r["path"]).name for r in selected_inputs(inputs, document_sample))
+                        print(f"Ausgewählt: {document_sample['count']} von {document_sample['available_documents']} PDFs ({chosen})", flush=True)
                 _, summaries = run(
                     config, args.input, args.manifest, args.ground_truth, args.scope, args.split, args.resume,
-                    offline=args.offline,
+                    offline=args.offline, document_sample=document_sample,
                 )
                 if any(s["status"] in ("failed", "unavailable") for s in summaries.values()):
                     return 2

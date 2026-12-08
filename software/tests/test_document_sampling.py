@@ -11,7 +11,14 @@ import pytest
 from test_roster_benchmark import write_reference
 
 from participant_bench.config import load_config
-from participant_bench.document_sampling import annotate_report, ask_count, make_sample, selected_inputs
+from participant_bench.document_sampling import (
+    annotate_report,
+    ask_count,
+    ask_selection,
+    make_file_sample,
+    make_sample,
+    selected_inputs,
+)
 from participant_bench.io import file_hash, read_json
 from participant_bench.pdf import inventory, prepare, validate_manifest
 from participant_bench.roster_benchmark import cli, runner
@@ -155,7 +162,7 @@ def test_enter_uses_legacy_all_documents_and_resume_never_prompts(tmp_path, monk
     monkeypatch.setattr("builtins.input", lambda text: "")
     runner.run_benchmark(config, tmp_path, prompt_documents=True)
     assert "document_sample" not in calls[0]
-    monkeypatch.setattr(runner, "ask_count", lambda *a: pytest.fail("resume prompted/redrew"))
+    monkeypatch.setattr(runner, "ask_selection", lambda *a: pytest.fail("resume prompted/redrew"))
     runner.run_benchmark(config, tmp_path, prompt_documents=True, resume=tmp_path / "old-run")
     assert "document_sample" not in calls[1]
 
@@ -209,3 +216,67 @@ def test_five_method_cmd_exposes_options_without_running_models():
     )
     assert result.returncode == 0, result.stderr
     assert "--documents" in result.stdout and "--sample-seed" in result.stdout
+
+
+def test_explicit_file_selection_matches_stem_name_and_comma_list(tmp_path):
+    inputs = [
+        dict(path=str(tmp_path / "140829.pdf"), kind="pdf", sha256="hash-29"),
+        dict(path=str(tmp_path / "sub" / "140830.pdf"), kind="pdf", sha256="hash-30"),
+        dict(path=str(tmp_path / "143746.pdf"), kind="pdf", sha256="hash-46"),
+    ]
+    sample = make_file_sample(inputs, ["140830"])
+    assert sample["mode"] == "explicit" and sample["count"] == 1
+    assert [Path(r["path"]).name for r in selected_inputs(inputs, sample)] == ["140830.pdf"]
+
+    multi = make_file_sample(inputs, ["140829.pdf, 140830"])
+    assert multi["count"] == 2
+    assert [Path(r["path"]).name for r in selected_inputs(inputs, multi)] == ["140829.pdf", "140830.pdf"]
+
+    with pytest.raises(ValueError, match="nicht gefunden"):
+        make_file_sample(inputs, ["999999"])
+
+    tampered = dict(sample, selected_document_ids=["hash-29"])
+    with pytest.raises(ValueError, match="verändert"):
+        selected_inputs(inputs, tampered)
+
+
+def test_ask_selection_accepts_filename_numeric_count_and_enter(monkeypatch):
+    inputs = [
+        dict(path="140829.pdf", kind="pdf", sha256="hash-29"),
+        dict(path="140830.pdf", kind="pdf", sha256="hash-30"),
+        dict(path="143746.pdf", kind="pdf", sha256="hash-46"),
+    ]
+    monkeypatch.setattr("builtins.input", lambda _: "140830")
+    assert ask_selection(inputs) == ("files", ["140830"])
+
+    monkeypatch.setattr("builtins.input", lambda _: "140830, 140829.pdf")
+    assert ask_selection(inputs) == ("files", ["140830", "140829.pdf"])
+
+    monkeypatch.setattr("builtins.input", lambda _: "2")
+    assert ask_selection(inputs) == ("count", 2)
+
+    monkeypatch.setattr("builtins.input", lambda _: "")
+    assert ask_selection(inputs) is None
+
+
+def test_explicit_file_selection_cli_runner_and_report(tmp_path, monkeypatch):
+    config, calls = mocked_framework(tmp_path, monkeypatch)
+    runner.run_benchmark(config, tmp_path, files=["123457"])
+    sample = calls[0]["document_sample"]
+    assert sample["mode"] == "explicit" and sample["count"] == 1
+    assert [Path(r["path"]).name for r in selected_inputs(sample["population"], sample)] == ["123457.pdf"]
+
+    for name in ("report.html", "standard_report.html"):
+        (tmp_path / name).write_text("<h1>Test</h1>", encoding="utf-8")
+    annotate_report(tmp_path, dict(document_sample=sample))
+    html = (tmp_path / "report.html").read_text(encoding="utf-8")
+    assert "Dateiauswahl im Quelllauf: 1 von 4 PDFs" in html
+    assert "Seed" not in html and "123457.pdf" in html
+
+    cfg_path = tmp_path / "bench.yaml"
+    cfg_path.write_text("{}", encoding="utf-8")
+    cli_calls = []
+    monkeypatch.setattr(cli, "run_benchmark", lambda *a, **kw: cli_calls.append(kw) or (tmp_path, {}))
+    assert cli.main(["run", "--config", str(cfg_path), "--prompt-documents", "--file", "140830"]) == 0
+    assert cli_calls[0]["files"] == ["140830"]
+    assert "prompt_documents" not in cli_calls[0]

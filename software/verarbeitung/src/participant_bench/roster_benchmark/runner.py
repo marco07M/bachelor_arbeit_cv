@@ -4,7 +4,7 @@ from pathlib import Path
 
 from ..config import Config
 from ..config import load_config as load_extraction_config
-from ..document_sampling import ask_count, make_sample, selected_inputs
+from ..document_sampling import ask_selection, make_file_sample, make_sample, selected_inputs
 from ..io import file_hash
 from ..models import require_offline
 from ..pdf import inventory
@@ -39,9 +39,12 @@ def preflight(config, base, input_override=None, reference_override=None):
 
 
 def run_benchmark(config, base: Path, *, input_override=None, reference_override=None, methods=None, resume=None,
-                  allow_api=False, manifest_path=None, documents=None, sample_seed=None, prompt_documents=False):
-    if (documents is not None or sample_seed is not None) and (resume or manifest_path):
-        raise ValueError("Bei Resume/Manifest bleibt die gespeicherte Dokumentauswahl erhalten; keine neue Anzahl oder Seed angeben")
+                  allow_api=False, manifest_path=None, documents=None, sample_seed=None, prompt_documents=False,
+                  files=None):
+    if (documents is not None or sample_seed is not None or files) and (resume or manifest_path):
+        raise ValueError("Bei Resume/Manifest bleibt die gespeicherte Dokumentauswahl erhalten; keine neue Auswahl angeben")
+    if files and (documents is not None or sample_seed is not None):
+        raise ValueError("--file kann nicht mit --documents oder --sample-seed kombiniert werden")
     folder, reference, frozen, overview = preflight(config, base, input_override, reference_override)
     extraction = load_extraction_config(resolve(base, config.extraction_config))
     if methods:
@@ -55,11 +58,25 @@ def run_benchmark(config, base: Path, *, input_override=None, reference_override
         raise ValueError("Eingabe und Ergebnisordner müssen getrennt liegen")
     require_offline(extraction, not allow_api)
     document_sample = None
-    if (prompt_documents and not resume and manifest_path is None) or documents is not None:
+    if files:
+        inputs = inventory(folder, True, include_images=False)
+        available = len({r["sha256"] for r in inputs if r["kind"] == "pdf"})
+        document_sample = make_file_sample(inputs, files)
+        names = ", ".join(Path(r["path"]).name for r in selected_inputs(inputs, document_sample))
+        print(f"Ausgewählt: {document_sample['count']} von {available} PDFs\nPDFs: {names}", flush=True)
+    elif (prompt_documents and not resume and manifest_path is None) or documents is not None:
         inputs = inventory(folder, True, include_images=False)
         available = len({r["sha256"] for r in inputs if r["kind"] == "pdf"})
         if documents is None:
-            documents = ask_count(available)
+            choice = ask_selection(inputs)
+            if choice is not None:
+                kind, value = choice
+                if kind == "files":
+                    document_sample = make_file_sample(inputs, value)
+                    names = ", ".join(Path(r["path"]).name for r in selected_inputs(inputs, document_sample))
+                    print(f"Ausgewählt: {document_sample['count']} von {available} PDFs\nPDFs: {names}", flush=True)
+                else:
+                    documents = value
         if documents is not None:
             document_sample = make_sample(inputs, documents, sample_seed)
             names = ", ".join(Path(r["path"]).name for r in selected_inputs(inputs, document_sample))
@@ -67,8 +84,12 @@ def run_benchmark(config, base: Path, *, input_override=None, reference_override
     if sample_seed is not None and documents is None:
         raise ValueError("--sample-seed benötigt eine Dokumentanzahl (--documents)")
     if document_sample is not None:
-        print(f"Testframework: {document_sample['count']} zufällig ausgewählte PDFs für alle Verfahren "
-              f"(Eingabepool: {overview['input_pdfs']} PDF-Dateien)", flush=True)
+        if document_sample.get("mode") == "explicit":
+            print(f"Testframework: {document_sample['count']} gezielt ausgewählte PDF(s) für alle Verfahren "
+                  f"(Eingabepool: {overview['input_pdfs']} PDF-Dateien)", flush=True)
+        else:
+            print(f"Testframework: {document_sample['count']} zufällig ausgewählte PDFs für alle Verfahren "
+                  f"(Eingabepool: {overview['input_pdfs']} PDF-Dateien)", flush=True)
     else:
         print(f"Testframework: {overview['input_pdfs']} PDFs, {overview['courses_compared']} Schulungen im Referenzabgleich", flush=True)
     print("Modelle verarbeiten PDFs/Seiten nacheinander. Referenzwerte werden nicht an die Extraktion übergeben.", flush=True)
