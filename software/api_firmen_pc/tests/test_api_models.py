@@ -716,6 +716,7 @@ def test_api_vlm_parity_with_local_vlm_continuation_duplicates_and_document_expo
         user_text = payload["messages"][1]["content"][0]["text"]
         seen_prompts.append(user_text)
         if len(seen_prompts) == 1:
+            assert "DOCUMENT_PAGE_CONTEXT" in user_text
             result = {
                 "training_header": "Anwesenheitsliste\nSchulungstitel: Arbeitssicherheit\nDatum: 01.12.2026",
                 "name_order": {"order": "given_family", "basis": "document", "evidence": "Vorname | Nachname"},
@@ -736,7 +737,9 @@ def test_api_vlm_parity_with_local_vlm_continuation_duplicates_and_document_expo
         else:
             assert "DOCUMENT_COLUMN_CONTEXT" in user_text
             assert '"source_page": 1' in user_text
+            assert '"page_count": 2' in user_text
             assert '"expected_roles":' in user_text
+            assert '"previous_headings":' in user_text
             result = {
                 "training_header": None,
                 "name_order": {"order": "given_family", "basis": "document", "evidence": "Folgeseite"},
@@ -882,3 +885,114 @@ def test_api_vlm_supports_optional_crop_reread(service, tmp_path, monkeypatch):
     assert rereads[0]["metadata"]["generation_schema_sha256"]
     assert read_json(output / "vlm/resources.json")["http_model_requests"] == 2
     assert pages[0]["calls"] == 2
+
+
+def test_api_vlm_borderless_multipage_continuation_receives_schema_and_extracts_people(
+    service, tmp_path, monkeypatch
+):
+    raw = tmp_path / "pdfs"
+    raw.mkdir()
+    with pymupdf.open() as document:
+        p1 = document.new_page(width=595, height=842)
+        p1.insert_text((60, 70), "Anwesenheitsliste\nSchulungstitel: Brandschutz\nDatum: 02.12.2026")
+        p1.insert_text((60, 140), "Benutzer | Benutzername | Kurzzeichen")
+        p1.insert_text((60, 170), "001234 | Weber, Anna | AB-12")
+        p2 = document.new_page(width=595, height=842)
+        p2.insert_text((60, 80), "009988 | Muster, Max | CD-34")
+        document.save(raw / "123456.pdf")
+
+    seen_prompts = []
+
+    def respond(payload, _request_count):
+        user_text = payload["messages"][1]["content"][0]["text"]
+        seen_prompts.append(user_text)
+        if len(seen_prompts) == 1:
+            assert "DOCUMENT_PAGE_CONTEXT" in user_text
+            assert '"page_number": 1' in user_text and '"page_count": 2' in user_text
+            result = {
+                "training_header": "Anwesenheitsliste\nSchulungstitel: Brandschutz\nDatum: 02.12.2026",
+                "name_order": {"order": "family_given", "basis": "document", "evidence": "Weber, Anna"},
+                "identity_headers": ["Benutzer", "Benutzername", "Kurzzeichen"],
+                "participants": [
+                    {
+                        "row_ref": None,
+                        "first_name": "Anna",
+                        "last_name": "Weber",
+                        "personnel_number": "001234",
+                        "department": "AB-12",
+                        "identity_cells": ["001234", "Weber, Anna", "AB-12"],
+                        "signature_present": True,
+                    }
+                ],
+                "page_text": None,
+            }
+        else:
+            assert "CONTINUATION_PAGE_CONTEXT" in user_text
+            assert "DOCUMENT_COLUMN_CONTEXT" not in user_text
+            ctx = json.loads(user_text.split("CONTINUATION_PAGE_CONTEXT:\n", 1)[1].splitlines()[0])
+            assert ctx["geometry_verified"] is False
+            assert ctx["previous_page_schema"]["source_page"] == 1
+            headings = [h for col in ctx["previous_page_schema"]["columns"] for h in col.get("previous_headings", [])]
+            assert "Benutzer" in headings and "Kurzzeichen" in headings
+            assert "NEVER return participants=[]" in ctx["instruction"]
+            assert "never skip a row due to a missing ID" in ctx["instruction"]
+            assert all(val not in user_text for val in ("Anna", "Weber", "001234", "AB-12"))
+            result = {
+                "training_header": None,
+                "name_order": {"order": "family_given", "basis": "document", "evidence": "Muster, Max"},
+                "identity_headers": [None, None, None],
+                "participants": [
+                    {
+                        "row_ref": None,
+                        "first_name": "Max",
+                        "last_name": "Muster",
+                        "personnel_number": "009988",
+                        "department": "CD-34",
+                        "identity_cells": ["009988", "Muster, Max", "CD-34"],
+                        "signature_present": False,
+                    },
+                    {
+                        "row_ref": None,
+                        "first_name": "Eva",
+                        "last_name": "Klein",
+                        "personnel_number": "",
+                        "department": "EF-56",
+                        "identity_cells": ["", "Klein, Eva", "EF-56"],
+                        "signature_present": True,
+                    },
+                ],
+                "page_text": None,
+            }
+        return {
+            "choices": [{"message": {"content": json.dumps(result)}, "finish_reason": "stop"}],
+            "model": "synthetic-vision",
+            "usage": {"prompt_tokens": 90, "completion_tokens": 45},
+        }
+
+    service.responder = respond
+    config = Config(
+        methods=["vlm"],
+        models={"vlm": oauth_spec(service, response_format="json_schema")},
+        output_dir=str(tmp_path / "runs"),
+        cache_dir=str(tmp_path / "cache"),
+    )
+    config.pdf.auto_orient = False
+    config.signature.backend = "opencv"
+    monkeypatch.setattr("participant_bench.runner.environment", lambda *args: {})
+
+    output, _ = run(config, raw)
+    assert len(seen_prompts) == 2
+    pages = read_jsonl(output / "vlm/extractions.jsonl")
+    assert len(pages) == 2
+    assert len(pages[1]["participants"]) == 2
+    p2_person, p2_blank_id = pages[1]["participants"]
+    assert p2_person["first_name"]["value"] == "Max"
+    assert p2_person["last_name"]["value"] == "Muster"
+    assert p2_person["personnel_number"]["value"] == "009988"
+    assert p2_person["department"]["value"] == "CD-34"
+    assert p2_blank_id["first_name"]["value"] == "Eva"
+    assert p2_blank_id["personnel_number"]["value"] == ""
+    assert p2_blank_id["personnel_number"]["state"] == "empty"
+    assert p2_blank_id["department"]["value"] == "EF-56"
+    raw_records = read_jsonl(output / "vlm/raw.jsonl")
+    assert raw_records[1]["responses"][0]["continuation_page_context"]["previous_page_schema"]["source_page"] == 1

@@ -8,6 +8,46 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
 
 ## Aktueller Stand
 
+### API-VLM auf Stand der lokalen VLM-Änderungen (07.12.)
+
+- **Implementiert und aktiv konfiguriert:** `APIModel.generate` in
+  `software/api_firmen_pc/src/participant_api/models.py` ergänzt nun die
+  vollständige `prompt_metadata`-Prüfspur (Version, Systemprompt, Schema- und
+  Texthashes) auch für direkte Aufrufe (`crop_reread`, `signatures`) und
+  verzichtet auf unnötiges Resampling bei `scale == 1.0`. In
+  `software/verarbeitung/src/participant_bench/runner.py`, `signatures.py` und
+  `rules.py` werden API-Modellkennungen in `models_required`/`models_used`,
+  `"API-VLM page evidence"` in `signature_components` sowie `api_vlm` als
+  Zeilenlokalisierungsquelle korrekt geführt. `software/api_firmen_pc/configs/api.yaml`
+  erbt über `../../configs/vlm-comparison.yaml` nun dieselben `rules.header_aliases`
+  (inkl. `geburtstag`/`geburtsdatum`), `dpi: 220`, `max_new_tokens: 8192` und
+  `max_pixels: 1048576`; `export_company_bundle.py` bündelt ergänzend
+  `benchmark.yaml`, `benchmark-vlm8b.yaml` und `benchmark-8b.yaml`. Über den
+  gemeinsamen Kern nutzt das API-VLM nun `participant-json-v32-multipage-continuation-schema`
+  (`training_header`, semantische Felder, explizite Mehrseiten- und
+  Folgeseitenführung mit `DOCUMENT_PAGE_CONTEXT`, `DOCUMENT_COLUMN_CONTEXT`
+  inkl. `previous_headings` sowie `CONTINUATION_PAGE_CONTEXT` bei gitterlosen
+  Folgeseiten, Versatzschutz sowie explizite Anweisung zum Auslesen auch bei
+  fehlender/leerer User-ID), die Widerspruchsprüfung bei Namenszellen,
+  dokumentweite User-ID-Duplikat-/Formatprüfungen, `ergebnis_pdf/`-Export und
+  `strip_numeric_q_prefix: true`.
+- **Bewusste Unterschiede zur lokalen Standardkonfiguration:** `api-bmw.yaml`
+  behält `pdf.auto_orient: false` (damit der Firmen-PC ohne lokales Tesseract
+  laufen kann) und `send_temperature: false` (`APIConfig`-Standard);
+  `ocr_vlm` bleibt lokal/Hybrid mit PaddleOCR und wird auf dem Firmen-PC ohne
+  lokale GPU-Gewichte nicht als Standardprofil geführt.
+- **Getestet (synthetisch / Loopback, kein echter Firmen-Endpunkt):**
+  **56 API-Tests bestanden (14,84 s)** inkl. Paritäts-, Export-,
+  Fortsetzungs-, gitterloser Folgeseiten- (inkl. leerer User-ID), Duplikat- und
+  `crop_reread`-Regressionen sowie **106 gezielte lokale VLM-/Prompt-/Folgeseitentests
+  bestanden (3,43 s)**; **Ruff fehlerfrei** auf beiden Paketen. (Die frühere
+  Gesamt-Testsuite am vorigen `v31`-Stand hatte **1.134 von 1.135 Tests**
+  bestanden, mit 1 vorbestehendem Fehlschlag in `tests/test_signature_details.py`
+  aus Commit `c3f897e`).
+- **Offen / nicht nachgewiesen:** Neuer Firmen-PC-Bundle-Export über
+  `export_company_bundle.py` und erneuter kontrollierter API-Benchmarklauf auf
+  dem Firmen-PC gegen den aktuellen GATE-Endpunkt stehen aus.
+
 ### Gebündelte Modelleingaben des 8B-Vergleichs (07.12.)
 
 - Lokale Prüfdatei `software/data/modelleingaben-8b-20261207/modelleingaben_8b.pdf`
@@ -18,6 +58,12 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
 - Die strukturierte Ausgabe desselben Laufs ist separat in
   `software/data/teilnehmerausgaben-8b-20261207/teilnehmerausgaben_8b.pdf`
   gebündelt. Die klickbare Übersicht führt zu den fünf Ergebnislisten.
+- Der vollständige 10-PDF-8B-Vergleich **Handschrift vs. Maschinenschrift**
+  (5 Verfahren, `R = 620`: `176 h / 444 m`, Originalrollen) aus Bericht
+  `20261123T154734Z-772c8bd3` ist als 5-seitiges PDF unter
+  `software/data/handschrift-maschinenschrift-8b-20261207/handschrift_maschinenschrift_8b.pdf`
+  aufbereitet (inkl. Diagramme, Feldtyp-Heatmaps, Detailtabellen, 10-PDF-Übersicht
+  und eingebetteter `schriftart_analysis.json`).
 
 ### Ausstehende Remote-Änderungen lokal übernommen (07.12.)
 
@@ -4403,3 +4449,110 @@ auf die dort datierten Stände.
   Abschnittslinks und pixelgleiche Darstellung aller Ergebnislisten.
   PDF- und JSON-Quelldateien sind hashgleich. Kein neuer Modelllauf und
   keine Änderung an der Bachelorarbeit oder am Exportcode.
+
+### 07.12.2026 · API-VLM-Parität mit den lokalen VLM-Änderungen
+
+- **Auftrag:** Sicherstellen, dass alle Änderungen am lokalen VLM auch im
+  API-Modellpfad wirksam und vergleichbar abgebildet sind.
+- **Geänderte Dateien:**
+  - `software/api_firmen_pc/src/participant_api/models.py`: `prompt_metadata(...)`
+    in `APIModel.generate`-Metadaten ergänzt; verlustfreies Durchreichen ohne
+    Resampling bei `scale == 1.0`.
+  - `software/verarbeitung/src/participant_bench/runner.py`, `signatures.py`,
+    `rules.py`: `_model_label(...)` für `models_required`/`models_used` bei
+    API-Backends ohne `repo`, `"API-VLM page evidence"` in
+    `signature_components`, `api_vlm` als `location_source` in der
+    Zeilenlokalisierung und Signaturzell-Auswertung.
+  - `software/api_firmen_pc/configs/api.yaml`,
+    `software/api_firmen_pc/scripts/export_company_bundle.py`,
+    `software/api_firmen_pc/README.md`: Vererbung von `vlm-comparison.yaml`
+    inkl. `rules.header_aliases` (`geburtstag`/`geburtsdatum`), `8192`
+    Ausgabetoken und `1048576` `max_pixels` in `api.yaml`; Export-Bundle um
+    `benchmark.yaml`, `benchmark-vlm8b.yaml` und `benchmark-8b.yaml` ergänzt;
+    README aktualisiert.
+  - `software/api_firmen_pc/tests/test_api_startup.py`,
+    `software/api_firmen_pc/tests/test_api_models.py`: Paritätsprüfungen für
+    Konfiguration/Bundle, `prompt_metadata`, mehrseitige VLM-Fortsetzung mit
+    Spaltenversatzschutz, Namenszellen-Widerspruch, User-ID-Duplikatprüfung,
+    `ergebnis_pdf/`-Export sowie optionales `reread_uncertain_crops: true`.
+- **Ausgeführte Prüfungen (Stand nach letzter Codeänderung):**
+  - `ruff check` auf `software/verarbeitung/src/participant_bench`,
+    `software/tests`, `software/api_firmen_pc/{src,tests,scripts}`: fehlerfrei
+    (`All checks passed!`).
+  - API-Testsuite (`software/api_firmen_pc/tests` mit Loopback-Server,
+    synthetischen Daten und externem `--basetemp`): **55 bestanden (14,50 s)**.
+  - Lokale Testsuite (`software/tests`): **1.134 bestanden, 1 vorbestehender
+    Fehlschlag (147,51 s)** in `tests/test_signature_details.py`
+    (`KeyError: 'document_id'` in `document_export.py:239` über
+    `signature_review.py:116` aus Commit `c3f897e`, außerhalb des Auftrags).
+- **Status / Abgrenzung:** Implementiert und durch synthetische Loopback- sowie
+  Konfigurationstests nachgewiesen; kein echter GATE-API-Lauf und kein
+  Referenzvergleich mit Live-API-Antworten ausgeführt.
+- **Offen / nächster Schritt:** Aktualisiertes Firmen-PC-Bundle über
+  `software/api_firmen_pc/scripts/export_company_bundle.py` exportieren und auf
+  dem Firmen-PC einen kontrollierten Vergleichslauf auf identischen PDF-Seiten
+  durchführen (dabei `pdf.auto_orient: false` in `api-bmw.yaml` beachten).
+
+### 07.12.2026 · Mehrseiten- und Folgeseitenführung für API- und lokales VLM verstärkt
+
+- **Auftrag:** Sicherstellen, dass das VLM (insbesondere über die Firmen-API)
+  mehrseitige Teilnehmerlisten erkennt und auf Folgeseiten ohne Titel oder
+  gedruckte Spaltenüberschriften das Spaltenschema der vorherigen Seite
+  übernimmt, statt `participants: []` zurückzugeben.
+- **Geänderte Dateien:**
+  - `software/verarbeitung/src/participant_bench/extraction_prompts.py`:
+    Promptversion auf `participant-json-v32-multipage-continuation-schema`
+    erhöht; `UNKNOWN`, `MULTIPAGE` und `VISION` explizit um Mehrseiten-Verhalten,
+    Übernahme des vorherigen Spaltenschemas auf überschriftslosen Folgeseiten,
+    Verbot leerer `participants: []`-Antworten bei sichtbaren Personen sowie
+    explizites Auslesen von Zeilen auch bei fehlender/leerer User-ID erweitert.
+  - `software/verarbeitung/src/participant_bench/runner.py`: `page_count` pro
+    Dokument in `model.document_page_context` übergeben.
+  - `software/verarbeitung/src/participant_bench/models.py`: `_previous_column_headings`
+    ergänzt; `LocalModel.extract` (von `APIModel` geerbt) sendet nun
+    `DOCUMENT_PAGE_CONTEXT` auf Seite 1 mehrseitiger PDFs, erweitert
+    `DOCUMENT_COLUMN_CONTEXT` um `page_number`/`page_count`/`previous_headings`
+    sowie klare Schema-Übernahmeanweisungen bei verifiziertem Gitter und sendet
+    `CONTINUATION_PAGE_CONTEXT` (`geometry_verified: false`, `previous_page_schema`
+    aus bereinigten Überschriften ohne Personenwerte) auf Folgeseiten ohne
+    erkannte Gitterlinien; alle drei Kontextblöcke betonen nun zusätzlich das
+    Auslesen von Zeilen trotz fehlender/leerer User-ID.
+  - `software/tests/test_field_pipeline_trace.py`,
+    `software/tests/test_headerless_visual_context.py`,
+    `software/api_firmen_pc/tests/test_api_models.py`: Promptversions-Check
+    aktualisiert sowie lokale und API-Loopback-Tests für gitterlose
+    Folgeseiten (inkl. leerer User-ID und ohne Personenwert-Leak) ergänzt.
+- **Ausgeführte Prüfungen (Stand nach letzter Codeänderung):**
+  - `ruff check` auf `software/verarbeitung/src/participant_bench`,
+    `software/tests`, `software/api_firmen_pc/{src,tests,scripts}`: fehlerfrei
+    (`All checks passed!`).
+  - Gezielte lokale VLM-/Prompt-/Folgeseitentests (`test_extraction_prompts.py`,
+    `test_field_pipeline_trace.py`, `test_flexible_field_assignment.py`,
+    `test_headerless_visual_context.py`, `test_column_continuation_audit.py`):
+    **106 bestanden (3,43 s)**.
+  - API-Testsuite (`software/api_firmen_pc/tests` mit Loopback-Server,
+    synthetischen Daten und externem `--basetemp`): **56 bestanden (14,84 s)**.
+- **Status / Abgrenzung:** Implementiert und über gezielte lokale sowie
+  synthetische API-Loopback-Tests nachgewiesen; vollständige lokale Suite nicht
+  erneut gelaufen, und kein Live-Lauf am Firmen-GATE-Endpunkt ausgeführt.
+- **Offen / nächster Schritt:** Firmen-PC-Bundle mit
+  `export_company_bundle.py` neu exportieren und mehrseitigen Referenzlauf auf
+  dem Firmen-PC gegen GATE prüfen.
+
+### 07.12.2026 · Vergleichs-PDF Handschrift vs. Maschinenschrift (10-PDF-8B-Lauf)
+
+- **Auftrag:** Bereitstellen einer PDF-Auswertung, wie gut die Verfahren
+  Handschrift im Vergleich zu Maschinenschrift erkennen.
+- **Erzeugt (lokal ignoriert):**
+  - `software/data/handschrift-maschinenschrift-8b-20261207/handschrift_maschinenschrift_8b.pdf`
+    (5 Seiten Querformat-A4, Lesezeichen, eingebettete `schriftart_analysis.json`).
+  - `software/.cache/build_handschrift_maschinenschrift_pdf.py` (Generator-Skript)
+    sowie Vorschaubilder unter `software/.cache/handschrift_pdf_preview/`.
+- **Datenbasis & Prüfungen:** Quelle ist unverändert
+  `software/testframework/ergebnisse/20261123T154734Z-772c8bd3/scientific/schriftart_analysis.json`
+  (Originalrollen-Ansicht, $R = 620$: $176$ Handschrift- / $444$
+  Maschinenschrift-Felder). SHA-256 der Quelldatei vor und nach Erzeugung
+  identisch (`8f5d00ccd0f49a41bccdb560acb86bb317bd93ade6a913ee5b7f5f8603d7e105`);
+  Summenkonsistenz je Verfahren und Feldtyp geprüft; alle 5 Seiten als
+  150-DPI-PNG gerendert und visuell abgenommen. Keine Code-, Test-, Metrik-
+  oder LaTeX-Änderungen.

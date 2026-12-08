@@ -5,7 +5,7 @@ prompt candidates. Rule IDs and evidence limits are documented in
 docs/prompt-design.md. This module has no model, reference-data or I/O imports.
 """
 
-VERSION = "participant-json-v31-training-header-and-row-evidence"
+VERSION = "participant-json-v32-multipage-continuation-schema"
 ASSIGNMENT_VERSION = "ocr-cell-assignment-v25-verified-continuation"
 POSITIONED_ASSIGNMENT_VERSION = "ocr-cell-assignment-v26-verified-continuation-positioned"
 NAME_VERSION = "document-name-order-v5-row-local-evidence"
@@ -61,13 +61,21 @@ NAME_RULES = NAME_ASSIGNMENT + "\n" + NAME_REPORT
 
 UNKNOWN = """Return a literal string for readable evidence and \"\" only for a visibly or explicitly empty cell.
 Use JSON null for absent, masked, unreadable or genuinely ambiguous evidence; missing OCR text does not prove a blank cell.
-Never shift a neighbouring value into an empty/unknown cell. Keep a supported person even if their ID,
-department, signature or some name parts are missing. Do not fabricate the missing fields."""
+Never shift a neighbouring value into an empty/unknown cell. ALWAYS extract every visible attendee row (printed or handwritten)
+even when the User ID / personnel_number is completely empty, missing, or absent on that row or across the entire page
+(and likewise if department, signature, or one name part is missing). Never skip a visible person row because its ID is missing;
+use \"\" for a visibly blank cell or null if absent/unreadable, and do not fabricate the missing fields."""
 
-MULTIPAGE = """Previous-page context may describe headings, column positions and a baseline name convention
-from this SAME PDF. It supplies no participant values. Current visible headings override inherited mappings.
-Do not copy a previous person's values or labels. Check changed, split or merged columns on each page.
-A continuation page without headings can still contain attendees; preserve supported partial rows."""
+MULTIPAGE = """Attendance lists frequently span multiple pages of the same PDF (page 1, 2, 3, ...).
+Continuation pages often show only attendee table rows with no title, no 'Anwesenheitsliste' heading,
+and no printed column headings. Previous-page context may describe headings, column positions and a
+baseline name convention from this SAME PDF. It supplies no participant values. Current visible headings
+override inherited mappings. Do not copy a previous person's values or labels. Check changed, split or
+merged columns on each page. When a continuation page has no printed headings, adopt the column schema
+from the previous page (from DOCUMENT_COLUMN_CONTEXT or CONTINUATION_PAGE_CONTEXT when supplied) and
+extract every visible attendee row into participants (including rows where the User ID / personnel_number is blank or missing), preserving supported partial rows. Never return
+participants=[] or move attendee rows into page_text merely because a continuation page lacks a title
+or column headings."""
 
 OUTPUT = """Return exactly one compact JSON object conforming to the supplied JSON Schema.
 Use only its field keys and data types, and include all required fields. Use null, not the string \"null\".
@@ -109,6 +117,12 @@ row-number, date and signature columns if present. Never output JSON schema key 
 A person's data row is never a heading row.
 On a headerless continuation retain one null heading per physical participant-table column;
 do not copy the first attendee's values into identity_headers. Do not echo other attendees in a row's cells.
+A continuation page of a multi-page PDF without a title or printed column headings STILL contains attendees:
+adopt the previous page's column schema when supplied and extract every visible attendee row into participants
+with semantic first_name, last_name, personnel_number and department populated from each row's visible content.
+Never return participants=[] when attendee rows are visible on a headerless continuation page.
+Always extract every visible attendee row even when the Benutzer / User ID cell is empty or missing
+(use '' for a visibly empty cell, null if absent/unreadable) — never omit a row because its ID is missing.
 Use null for headings not visible/readable on THIS image; never invent a heading
 from a code, an example, cell values or an earlier page. A page may have no Benutzer/ID column at all.
 Always assign semantic row fields (`first_name`, `last_name`, `personnel_number`, `department`) from the
@@ -124,6 +138,7 @@ Literal cells and headers preserve the physical layout while semantic fields pre
 Only a visibly printed row number may supply row_ref; a Benutzer ID or list index is not a row number.
 signature_present describes visible signature presence only: true if visible, false if visibly blank,
 null if ambiguous or unlocatable. It establishes neither identity, authenticity nor verified attendance.
+Only return participants=[] when the page genuinely contains no visible attendee rows (such as a blank or pure instruction page).
 If participants is nonempty set page_text=null. Otherwise transcribe all legible visible page text into
 page_text, preserving reading order/line breaks without summarizing or transcribing signatures;
 use page_text=\"\" for a truly blank page. Include no bounding boxes."""

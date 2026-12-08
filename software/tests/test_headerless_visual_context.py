@@ -253,3 +253,68 @@ def test_failed_geometry_sends_no_old_context_to_model():
         page_number=2,
     )
     assert hint is None
+
+
+def test_borderless_continuation_page_receives_advisory_schema_context_without_participant_values():
+    model = object.__new__(LocalModel)
+    model.method, model.calls = "vlm", 0
+    model.spec = load_config(Path("configs/benchmark-five.yaml")).models["vlm"]
+    texts = []
+    answers = iter([
+        payload(),
+        dict(
+            name_order=dict(order="family_given", basis="document", evidence="Folgeseite"),
+            identity_headers=[None, None, None],
+            participants=[
+                dict(
+                    first_name="Lina",
+                    last_name="Muster",
+                    personnel_number="00998",
+                    department="CD-34",
+                    identity_cells=["00998", "Muster, Lina", "CD-34"],
+                    signature_present=True,
+                ),
+                dict(
+                    first_name="Eva",
+                    last_name="Klein",
+                    personnel_number="",
+                    department="EF-56",
+                    identity_cells=["", "Klein, Eva", "EF-56"],
+                    signature_present=True,
+                ),
+            ],
+            page_text=None,
+        ),
+    ])
+
+    def generate(text, *args, **kwargs):
+        texts.append(text)
+        return json.dumps(next(answers)), dict(output_budget_reached=False)
+
+    model.generate = generate
+    with Image.new("RGB", (400, 400), "white") as borderless:
+        for page in (1, 2):
+            model.document_page_context = dict(document_id="doc", page_number=page, page_count=2)
+            people, records, _, _ = model.extract(borderless)
+
+    assert "DOCUMENT_PAGE_CONTEXT" in texts[0]
+    assert "DOCUMENT_COLUMN_CONTEXT" not in texts[0]
+    assert "DOCUMENT_COLUMN_CONTEXT" not in texts[1]
+    assert "CONTINUATION_PAGE_CONTEXT" in texts[1]
+    ctx = json.loads(texts[1].split("CONTINUATION_PAGE_CONTEXT:\n", 1)[1])
+    assert ctx["geometry_verified"] is False
+    assert ctx["page_number"] == 2 and ctx["page_count"] == 2
+    assert ctx["previous_page_schema"]["source_page"] == 1
+    assert any("Benutzer" in col.get("previous_headings", []) for col in ctx["previous_page_schema"]["columns"])
+    assert "NEVER return participants=[]" in ctx["instruction"]
+    assert "never skip a row due to a missing ID" in ctx["instruction"]
+    assert all(value not in texts[1] for value in ("00123", "Beispiel", "Anna", "AB-12"))
+    assert len(people) == 2
+    assert people[0].first_name.value == "Lina"
+    assert people[0].last_name.value == "Muster"
+    assert people[0].personnel_number.value == "00998" and people[0].personnel_number.state == "uncertain"
+    assert people[0].department.value == "CD-34" and people[0].department.state == "uncertain"
+    assert people[1].first_name.value == "Eva"
+    assert people[1].personnel_number.value == "" and people[1].personnel_number.state == "empty"
+    assert people[1].department.value == "EF-56"
+    assert records[0]["continuation_page_context"]["previous_page_schema"]["source_page"] == 1

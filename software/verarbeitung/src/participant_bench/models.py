@@ -648,6 +648,18 @@ def model_load_kwargs(spec, torch, method):
     return kwargs
 
 
+def _previous_column_headings(snapshot, col_index):
+    if not isinstance(snapshot, dict):
+        return []
+    labels = []
+    for entries in (snapshot.get("headings") or {}).values():
+        for entry in entries:
+            if isinstance(entry, dict) and entry.get("column") == col_index and entry.get("text"):
+                if entry["text"] not in labels:
+                    labels.append(entry["text"])
+    return labels
+
+
 class LocalModel:
     def __init__(self, method, config, progress: Progress | None = None):
         self._previous_cuda_memory_fraction = None
@@ -874,6 +886,7 @@ class LocalModel:
             tile = image.crop((0, top, image.width, bottom)) if self.method in VISION_METHODS else None
             text = VISION_REQUEST
             meta, contexts, profile, column_hint = {}, {}, None, None
+            continuation_notice, page_info = None, None
             column_hint_block = ""
             if self.method in VISION_METHODS:
                 from .column_context import geometry, image_boundaries
@@ -881,42 +894,123 @@ class LocalModel:
 
                 meta = getattr(self, "document_page_context", {})
                 contexts = getattr(self, "visual_column_context", {})
+                doc_id = meta.get("document_id")
+                page_number = meta.get("page_number")
+                page_count = meta.get("page_count")
+                previous_snapshot = contexts.get(doc_id)
                 edges = image_boundaries(tile, include_page_margins=False) if meta else []
                 profile = geometry(len(edges) - 1, boundaries=edges) if edges else None
-                column_hint = continuation_context(contexts.get(meta.get("document_id")), profile,
-                    document_id=meta.get("document_id"), page_number=meta.get("page_number"))
+                column_hint = continuation_context(
+                    previous_snapshot, profile, document_id=doc_id, page_number=page_number
+                )
+                role_labels = {
+                    "row_ref": "row number",
+                    "first_name": "first name",
+                    "last_name": "last name",
+                    "personnel_number": "user/personnel ID",
+                    "department": "organization/department",
+                    "date": "date",
+                    "signature": "signature",
+                }
                 if column_hint:
-                    role_labels = {
-                        "row_ref": "row number",
-                        "first_name": "first name",
-                        "last_name": "last name",
-                        "personnel_number": "user/personnel ID",
-                        "department": "organization/department",
-                        "date": "date",
-                        "signature": "signature",
-                    }
+                    page_label = f"Page {page_number} of {page_count}" if page_count else f"Page {page_number}"
                     prompt_hint = dict(
                         source_page=column_hint["source_page"],
+                        **({"page_number": page_number} if isinstance(page_number, int) else {}),
+                        **({"page_count": page_count} if isinstance(page_count, int) else {}),
                         physical_columns=[
                             dict(
                                 column=col["column"],
                                 expected_roles=[role_labels.get(field, field) for field in col["fields"]],
+                                **(
+                                    {"previous_headings": prev_h}
+                                    if (prev_h := _previous_column_headings(previous_snapshot, col["column"]))
+                                    else {}
+                                ),
                             )
                             for col in column_hint["physical_columns"]
                         ],
                         physical_column_count=column_hint["physical_column_count"],
                         instruction=(
-                            "Continuation page of the same PDF without printed column headings. "
-                            "Extract every visible attendee row (printed or handwritten) into participants, "
-                            "populating semantic first_name, last_name, personnel_number and department from row content "
+                            f"{page_label} (continuation page of the same multi-page PDF attendance list). "
+                            "Even if this page has no printed title or column headings, it STILL belongs to the same "
+                            "attendance list: extract EVERY visible attendee row (printed or handwritten) into participants "
+                            "and NEVER return participants=[] when attendee rows are visible. "
+                            "Always extract every visible attendee row even if the user/personnel ID (Benutzer) is empty or missing "
+                            "(never skip a row due to a missing ID; use '' for a visibly blank cell or null if absent). "
+                            f"If this page has no printed header row, directly adopt the column schema from page {column_hint['source_page']} "
+                            "(physical_columns / previous_headings), return null in identity_headers "
+                            "(never schema key names or cell values), align each row's identity_cells to physical_columns "
+                            "(keep a combined name in one cell; use '' for a visibly empty cell), and populate semantic "
+                            "first_name, last_name, personnel_number and department from row content "
                             "(never put organization/department codes into personnel_number or names into department). "
-                            "If this page has no printed header row, return null in identity_headers "
-                            "(never schema key names or cell values) and align each row's identity_cells to "
-                            "physical_columns (keep a combined name in one cell; use '' for a visibly empty cell). "
-                            "Never copy values from previous pages."
+                            "Current printed headings override the previous page if present. Never copy values from previous pages."
                         ),
                     )
                     column_hint_block = "\nDOCUMENT_COLUMN_CONTEXT:\n" + json.dumps(prompt_hint, ensure_ascii=False)
+                    text += column_hint_block
+                elif isinstance(page_number, int) and page_number > 1:
+                    page_label = f"Page {page_number} of {page_count}" if page_count else f"Page {page_number}"
+                    continuation_notice = dict(
+                        page_number=page_number,
+                        **({"page_count": page_count} if isinstance(page_count, int) else {}),
+                        is_continuation_page=True,
+                        geometry_verified=False,
+                    )
+                    if (
+                        isinstance(previous_snapshot, dict)
+                        and previous_snapshot.get("document_id") == doc_id
+                        and isinstance(previous_snapshot.get("source_page"), int)
+                        and previous_snapshot["source_page"] < page_number
+                        and previous_snapshot.get("column_order")
+                    ):
+                        continuation_notice["previous_page_schema"] = dict(
+                            source_page=previous_snapshot["source_page"],
+                            columns=[
+                                dict(
+                                    column=col["column"],
+                                    expected_roles=[role_labels.get(field, field) for field in col["fields"]],
+                                    **(
+                                        {"previous_headings": prev_h}
+                                        if (prev_h := _previous_column_headings(previous_snapshot, col["column"]))
+                                        else {}
+                                    ),
+                                )
+                                for col in previous_snapshot["column_order"]
+                            ],
+                        )
+                    continuation_notice["instruction"] = (
+                        f"{page_label} (continuation page of the same multi-page PDF attendance list). "
+                        "Even if this page has no printed course title, no 'Anwesenheitsliste' heading, and no printed column headings, "
+                        "it STILL belongs to the same attendance list: extract EVERY visible attendee row (printed or handwritten) "
+                        "into participants and NEVER return participants=[] or move attendee rows into page_text when people are visible. "
+                        "Always extract every visible attendee row even if the user/personnel ID (Benutzer) is empty or missing "
+                        "(never skip a row due to a missing ID; use '' for a visibly blank cell or null if absent). "
+                        "If this page has no printed column headings, adopt the column schema from the previous page "
+                        "(previous_page_schema when supplied, otherwise the visible table columns), return null per visible column "
+                        "in identity_headers (never schema key names or attendee values), align identity_cells to the visible columns "
+                        "(keep a combined name in one cell; use '' for visibly empty cells), and ALWAYS populate semantic "
+                        "first_name, last_name, personnel_number and department from each row's content "
+                        "(never put organization/department codes into personnel_number or names into department). "
+                        "Current printed headings override the previous page if present. Never copy participant values from previous pages."
+                    )
+                    column_hint_block = "\nCONTINUATION_PAGE_CONTEXT:\n" + json.dumps(
+                        continuation_notice, ensure_ascii=False
+                    )
+                    text += column_hint_block
+                elif page_number == 1 and isinstance(page_count, int) and page_count > 1:
+                    page_info = dict(
+                        page_number=1,
+                        page_count=page_count,
+                        is_continuation_page=False,
+                        instruction=(
+                            f"Page 1 of {page_count} of a multi-page PDF attendance list. "
+                            "Extract all visible attendee rows on this page and copy the visible participant-table headings "
+                            "into identity_headers so continuation pages can reuse the column schema. "
+                            "Always extract every visible attendee row even if the user/personnel ID is empty or missing."
+                        ),
+                    )
+                    column_hint_block = "\nDOCUMENT_PAGE_CONTEXT:\n" + json.dumps(page_info, ensure_ascii=False)
                     text += column_hint_block
             if self.method == "ocr_llm":
                 text = model_input(ocr_data)
@@ -949,6 +1043,10 @@ class LocalModel:
 
                 record["column_context_version"] = column_context_version
                 record["document_column_context"] = column_hint
+                if continuation_notice is not None:
+                    record["continuation_page_context"] = continuation_notice
+                if page_info is not None:
+                    record["document_page_context"] = page_info
             if self.method in ("ocr_llm", "ocr_vlm"):
                 record["text_prompt"] = text
                 if self.method == "ocr_vlm":

@@ -309,6 +309,7 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
     write_json(output / "effective_pages.json", prepared_pages)
     image_preparation_seconds = time.perf_counter() - image_preparation_start
     truths = load_truth(truth_path, manifest, split, scope) if truth_path else None
+    document_page_counts = Counter(p["document_id"] for p in prepared_pages)
     results, summaries, errors, metrics = {}, {}, list(manifest["errors"]), {}
     evaluation_details = {}
     if resume and (output / "errors.jsonl").is_file():
@@ -509,8 +510,11 @@ def run(config, folder, manifest_path=None, truth_path=None, scope="end-to-end",
                                             ("selection_diagnostics", "unassigned_word_ids", "all_text_rows", "row_selection_policy")})
                                         text_layouts[page["document_id"]] = raw["ocr_layout_analysis"]
                                     if method in VISION_METHODS:
-                                        model.document_page_context = dict(document_id=page["document_id"],
-                                                                           page_number=page["page_number"])
+                                        model.document_page_context = dict(
+                                            document_id=page["document_id"],
+                                            page_number=page["page_number"],
+                                            page_count=document_page_counts.get(page["document_id"]),
+                                        )
                                     participants, responses, status, elapsed = model.extract(
                                         image, analysis_data
                                     )
