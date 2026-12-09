@@ -1,6 +1,6 @@
 # Projektstand und Übergabe für folgende Agenten
 
-Zuletzt aktualisiert: **2026-12-08** (Europe/Berlin).
+Zuletzt aktualisiert: **2026-12-09** (Europe/Berlin).
 
 Diese Datei auf Wunsch des Nutzers bei Änderungen fortschreiben. Einstieg und
 Pflegepflicht stehen in [AGENTS.md](AGENTS.md). Sie ist die zentrale Übergabe,
@@ -54,9 +54,12 @@ auch wenn frühere Chatnachrichten oder ein vorheriges Kontextfenster fehlen.
   Gesamt-Testsuite am vorigen `v31`-Stand hatte **1.134 von 1.135 Tests**
   bestanden, mit 1 vorbestehendem Fehlschlag in `tests/test_signature_details.py`
   aus Commit `c3f897e`).
+- **Anhand von Referenzdaten nachgewiesen (GATE-Live-Lauf vom 09.12. mit `google/gemini-4-hydrogen`, `reasoning_effort: low`, `max_new_tokens: 32768`):**
+  - Einzelverifikation `140830` (`20261209T080818Z-586b7c2a` $\to$ Bericht `20261209T080957Z-bcb7ded5`, `--file 140830`): `2/2` gültige Seiten, `67/80` exakte Felder ($83{,}75\,\%$, Exact-$F_1$ $82{,}72\,\%$, Soft-$F_1$ $89{,}59\,\%$, $12/20$ voll exakt).
+  - Vollständiger 10-PDF-Vergleich (`20261209T081429Z-b61d5468` $\to$ Bericht `20261209T082011Z-dbec464e`, `R = 620`, $155$ Referenzpersonen): **`20/20` gültige Seiten** (`technical_success_rate: 1.0`, `0` Abbrüche), **498/620 exakte Felder (`80,32 %`)**, **Exact-$F_1 = 81{,}91\,\%$**, **Soft-$F_1 = 90{,}40\,\%$**, `detected_similarity = 96,77 %`, **`155/155` Teilnehmende zugeordnet** (`0` fehlend, `7` extra, **`74/155` voll exakt**) in **`331,0 s`** (`92.865` Input- / `42.750` Output-Tokens inkl. `26.432` `reasoning_tokens`). Strenge Originalrollen-Ansicht (`scientific/dashboard.csv`): `496/620` (`80,00 %`), Exact-$F_1 = 81{,}58\,\%$, Soft-$F_1 = 90{,}11\,\%$. Dokumentiert in [api-ergebnisse-20261209.md](software/docs/api-ergebnisse-20261209.md) und [api-ergebnisse-20261209.json](software/docs/api-ergebnisse-20261209.json).
 - **Offen / nicht nachgewiesen:** Neuer Firmen-PC-Bundle-Export über
-  `export_company_bundle.py` und erneuter kontrollierter API-Benchmarklauf auf
-  dem Firmen-PC gegen den aktuellen GATE-Endpunkt stehen aus.
+  `export_company_bundle.py`, unabhängiger Auswahlpilot bzw. finales Testset
+  sowie reale Euro-Abrechnungskosten des GATE-Endpunkts stehen aus.
 
 ### Gebündelte Modelleingaben des 8B-Vergleichs (07.12.)
 
@@ -4638,3 +4641,33 @@ auf die dort datierten Stände.
 - **Offen / nicht nachgewiesen:** Kontrollierter Live-Lauf auf `140830`
   gegen den echten GATE-Endpunkt mit `reasoning_effort: low` / `32768` Tokens
   (und ggf. erneuter Bundle-Export) steht aus.
+
+### 09.12.2026 · GATE-Live-Nachweis (10 PDFs) und LLM-Auswertungsbericht (`md`/`json`)
+
+- **Auftrag:** Zusammenfassung der neuen Analyseergebnisse vom 09.12.2026
+  (`20261209T080957Z-bcb7ded5` und `20261209T082011Z-dbec464e`) als
+  LLM-geeignete Markdown- und JSON-Datei erzeugen und ins Git-Repository hochladen.
+- **Erzeugte Dateien (anonymisiert, ohne PII/Zugangsdaten):**
+  - `software/docs/api-ergebnisse-20261209.json`: Programmatisch aus den
+    Berichts- und Laufartefakten erzeugte Strukturzusammenfassung (`best_fit`,
+    `original_roles`, `conservative`, Feld-/Kurs-/Seiten-/Tokenwerte,
+    Fehleranalyse sowie Verlaufsvergleich vom 12.11. bis 09.12. inkl. lokalem
+    GPU-8B-VLM).
+  - `software/docs/api-ergebnisse-20261209.md`: Kompakte Markdown-Fassung mit
+    Vergleichs- und Detailtabellen sowie methodischen Grenzen.
+- **Anhand von Referenzdaten nachgewiesen (GATE-Live-Läufe `google/gemini-4-hydrogen`, `reasoning_effort: low`, `max_new_tokens: 32768`):**
+  - Einzeltest `140830` (`20261209T080818Z-586b7c2a` $\to$ `20261209T080957Z-bcb7ded5`):
+    `2/2` Seiten gültig, `67/80` exakt (`83,75 %`), `89,59 %` Soft-$F_1$, `93,4 s`.
+  - Gesamtlauf 10 PDFs (`20261209T081429Z-b61d5468` $\to$ `20261209T082011Z-dbec464e`):
+    `20/20` Seiten gültig (`0` Abbrüche), `498/620` exakt (`80,32 %`),
+    `81,91 %` Exact-$F_1$, `90,40 %` Soft-$F_1$, `155/155` Teilnehmende
+    zugeordnet (`74` voll exakt), `42.750` Output-Tokens (`26.432`
+    `reasoning_tokens`), `331,0 s` Laufzeit. Strenge Originalrollen-Ansicht:
+    `496/620` (`80,00 %`), `81,58 %` Exact-$F_1$, `90,11 %` Soft-$F_1$.
+- **Ausgeführte Prüfungen:**
+  - `json.loads` auf `software/docs/api-ergebnisse-20261209.json`: gültig.
+  - Datenschutzprüfung über alle 423 alphabetischen Referenz-Tokens aus
+    `reference_snapshot.json` sowie Pfad-/Schlüsselmuster auf beiden neuen
+    Dokumentationsdateien: **0 Treffer**.
+- **Offen:** Bundle-Re-Export über `export_company_bundle.py`, unabhängiger
+  Auswahlpilot/Testlauf und reale Euro-Kostenabrechnung.
